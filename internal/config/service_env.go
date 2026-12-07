@@ -44,9 +44,23 @@ func NormalizeBaseURL(value string) (string, error) {
 	return strings.TrimRight(value, "/"), nil
 }
 
+// LoadServiceURL reads a URL saved in ~/.ssk/.env. Only the commands using it
+// call this, so a broken .env does not affect unrelated commands.
+func LoadServiceURL(key string) (string, error) {
+	path, err := serviceEnvPath()
+	if err != nil {
+		return "", err
+	}
+	env, err := readServiceEnv(path)
+	if err != nil {
+		return "", err
+	}
+	return env.GetString(key), nil
+}
+
 // SaveServiceURL stores a URL without replacing other .env settings.
 func SaveServiceURL(key, value string) error {
-	if key != "JIRA_API_URL" && key != "HOROQUARTZ_URL" {
+	if key != "JIRA_API_URL" && key != "HOROQUARTZ_URL" && key != "CSE_ADVENT_URL" {
 		return fmt.Errorf("unsupported service URL key")
 	}
 	path, err := serviceEnvPath()

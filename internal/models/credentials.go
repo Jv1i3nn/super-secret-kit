@@ -8,6 +8,8 @@ const (
 	ServiceArkeviaOTP = "arkevia-otp"
 	ServiceJira       = "jira"
 	ServiceJiraTempo  = "jira_tempo"
+	ServiceCSE        = "cse"
+	ServiceCSEEmail   = "cse-email"
 )
 
 // Credentials represents encrypted user credentials for external services

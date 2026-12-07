@@ -217,6 +217,17 @@ Les commandes ``ssk temporh`` (compteurs, télétravail, CP, RTT et récupérati
 
 La variable d'environnement ``HOROQUARTZ_URL`` a priorité sur ``horoquartz_url`` dans ``config.yaml``, puis sur la valeur enregistrée dans ``.env``. Aucun site Horoquartz n'est prédéfini.
 
+URL CSE
+-------
+
+La commande ``ssk cse advent`` demande à la première utilisation l'URL de la page du site CSE qui mène au calendrier de l'avent, et l'enregistre dans ``~/.ssk/.env`` :
+
+.. code-block:: dotenv
+
+   CSE_ADVENT_URL="https://your-cse.example.com/com/page/1234"
+
+La variable d'environnement ``CSE_ADVENT_URL`` a priorité sur ``cse_advent_url`` dans ``config.yaml``, puis sur la valeur enregistrée dans ``.env``. Aucun site CSE n'est prédéfini.
+
 Fichier de configuration
 ------------------------
 
@@ -634,6 +645,26 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 - ``--morning`` ou ``-m`` / ``--afternoon`` ou ``-a`` - Une demi-journée
 - ``--start-morning``, ``--start-afternoon``, ``--end-morning``, ``--end-afternoon`` - Préciser les demi-journées aux limites d’une période
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
+
+``cse advent``
+~~~~~~~~~~~~~~
+
+Se connecter au site CSE (plateforme ProwebCE) et ouvrir la case du jour du calendrier de l'avent. La commande ne fait rien si la case du jour est déjà ouverte.
+
+.. code-block:: bash
+
+   # Ouvrir la case du jour
+   ssk cse advent
+
+   # Saisir à nouveau login et mot de passe
+   ssk cse advent --reset-credentials
+
+   # Installer une entrée crontab (toutes les heures, du 1er au 24 décembre)
+   ssk cse advent --install-cron
+
+Login et mot de passe sont demandés au premier lancement puis stockés chiffrés (service ``cse``). Le site envoie un code par email à la connexion : la session est conservée dans ``~/.ssk/cse_cookies.json`` et le code n'est redemandé qu'à son expiration. La dernière adresse choisie pour recevoir le code est mémorisée (service ``cse-email``) et proposée par défaut.
+
+Depuis cron (sans terminal), une session expirée fait échouer la commande sans contacter le site, avec un message dans ``~/.ssk/cse-advent.log`` : relancer ``ssk cse advent`` à la main pour la rafraîchir. ``--install-cron`` enregistre le chemin du binaire qui l'exécute (et ``--config`` s'il est fourni) : lancez-le depuis le binaire installé. Une URL fournie seulement par la variable d'environnement ``CSE_ADVENT_URL`` est copiée dans ``~/.ssk/.env``, que cron sait lire. En cas de changement du site, les pages reçues sont enregistrées dans ``~/.ssk/cse-debug/``.
 
 ``commands``
 ~~~~~~~~~~~~

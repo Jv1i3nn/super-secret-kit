@@ -23,6 +23,7 @@ func TestLoadServiceURLsFromEnv(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	t.Setenv("JIRA_API_URL", "")
 	t.Setenv("HOROQUARTZ_URL", "")
+	t.Setenv("CSE_ADVENT_URL", "")
 	viper.Set("external_project_path", t.TempDir())
 	path := filepath.Join(t.TempDir(), ".env")
 	if operationErr := writeServiceURL(path, "JIRA_API_URL", "https://team.example/jira"); operationErr != nil {
@@ -30,6 +31,12 @@ func TestLoadServiceURLsFromEnv(t *testing.T) {
 	}
 	if operationErr := writeServiceURL(path, "HOROQUARTZ_URL", "https://team.example/hq"); operationErr != nil {
 		t.Fatal(operationErr)
+	}
+	if operationErr := writeServiceURL(path, "CSE_ADVENT_URL", "https://cse.example/com/page/1"); operationErr != nil {
+		t.Fatal(operationErr)
+	}
+	if got, readErr := readServiceURLForTest(t, path, "CSE_ADVENT_URL"); readErr != nil || got != "https://cse.example/com/page/1" {
+		t.Fatalf("CSE URL not saved: %q %v", got, readErr)
 	}
 	cfg, err := loadConfig(path)
 	if err != nil {
@@ -68,12 +75,13 @@ func TestServiceURLsHaveNoDefaultHost(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	t.Setenv("JIRA_API_URL", "")
 	t.Setenv("HOROQUARTZ_URL", "")
+	t.Setenv("CSE_ADVENT_URL", "")
 	viper.Set("external_project_path", t.TempDir())
 	cfg, err := loadConfig(filepath.Join(t.TempDir(), ".env"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.JiraAPIURL != "" || cfg.HoroquartzURL != "" || len(cfg.JiraWorkspaces) != 0 {
+	if cfg.JiraAPIURL != "" || cfg.HoroquartzURL != "" || cfg.CSEAdventURL != "" || len(cfg.JiraWorkspaces) != 0 {
 		t.Fatal("found predefined company URLs")
 	}
 }
