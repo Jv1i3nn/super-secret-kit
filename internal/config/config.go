@@ -22,6 +22,7 @@ type Config struct {
 	JiraWorkspaces      map[string]string `mapstructure:"jira_workspaces"`
 	TempoAPIURL         string            `mapstructure:"tempo_api_url"`
 	HoroquartzURL       string            `mapstructure:"horoquartz_url"`
+	CSEAdventURL        string            `mapstructure:"cse_advent_url"`
 }
 
 func Load() (*Config, error) {
@@ -74,6 +75,8 @@ func setDefaults() {
 	viper.SetDefault("tempo_api_url", "https://api.tempo.io")
 	viper.SetDefault("horoquartz_url", "")
 	_ = viper.BindEnv("horoquartz_url", "HOROQUARTZ_URL")
+	viper.SetDefault("cse_advent_url", "")
+	_ = viper.BindEnv("cse_advent_url", "CSE_ADVENT_URL")
 }
 
 func (c *Config) Validate() error {
