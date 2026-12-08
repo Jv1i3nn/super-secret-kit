@@ -227,8 +227,8 @@ func TestCookieIdentity(t *testing.T) {
 }
 
 func TestRedactBearer(t *testing.T) {
-	link := "https://wonder.example.com/fr/play/%" + "zz?bearer=secret-token&x=1" // invalid escape
-	_, err := url.Parse(link)
+	// As url.Parse reports a link with an invalid escape.
+	err := &url.Error{Op: "parse", URL: "https://wonder.example.com/fr/play/%zz?bearer=secret-token&x=1", Err: url.EscapeError("%zz")}
 	if got := redactBearer(err).Error(); strings.Contains(got, "secret-token") || !strings.Contains(got, "bearer=REDACTED") {
 		t.Fatalf("redacted error: %s", got)
 	}
