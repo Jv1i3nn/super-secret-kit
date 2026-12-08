@@ -30,15 +30,16 @@ const (
 )
 
 var (
-	formRe   = regexp.MustCompile(`(?is)<form\b([^>]*)>(.*?)</form>`)
-	inputRe  = regexp.MustCompile(`(?is)<input\b([^>]*)>`)
-	attrRe   = regexp.MustCompile(`([\w\[\]:.-]+)\s*=\s*"([^"]*)"`)
-	wonderRe = regexp.MustCompile(`https://wonder\.prowebce\.net[^"'\s<>]*`)
-	linkRe   = regexp.MustCompile(`(?i)(?:href|src)="([^"]*(?:wonder|advent)[^"]*)"`)
-	boardRe  = regexp.MustCompile(`/advent-calendar/(\d+)`)
-	tokenRe  = regexp.MustCompile(`jwtUserToken\s*=\s*"([^"]+)"`)
-	bearerRe = regexp.MustCompile(`(?i)(bearer(?:=|%3D))[A-Za-z0-9._~+/-]+`)
-	assetRe  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(\?|$)`)
+	formRe       = regexp.MustCompile(`(?is)<form\b([^>]*)>(.*?)</form>`)
+	inputRe      = regexp.MustCompile(`(?is)<input\b([^>]*)>`)
+	attrRe       = regexp.MustCompile(`([\w\[\]:.-]+)\s*=\s*"([^"]*)"`)
+	wonderRe     = regexp.MustCompile(`https://wonder\.prowebce\.net[^"'\s<>]*`)
+	linkRe       = regexp.MustCompile(`(?i)(?:href|src)="([^"]*(?:wonder|advent)[^"]*)"`)
+	boardRe      = regexp.MustCompile(`/advent-calendar/(\d+)`)
+	tokenRe      = regexp.MustCompile(`jwtUserToken\s*=\s*"([^"]+)"`)
+	bearerRe     = regexp.MustCompile(`(?i)(bearer(?:=|%3D))[A-Za-z0-9._~+/-]+`)
+	resultLinkRe = regexp.MustCompile(`/show-(?:past-)?attempt/\d+$`)
+	assetRe      = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(\?|$)`)
 	// email choices of the MFA page: <input type="radio" ... value="P" /> jo***oe@example.com
 	emailChoiceRe = regexp.MustCompile(`(?is)<input\b[^>]*type="radio"[^>]*value="([^"]*)"[^>]*>\s*([^<\s]+@[^<\s]+)`)
 )
@@ -165,15 +166,13 @@ func boxState(calendar string, day int) (int, string) {
 	attrs := parseAttrs(m[1])
 	classes := attrs["class"]
 	link, _, _ := strings.Cut(attrs["href"], "?")
+	// Opened only with proof: an opening class or a link to the result. Any
+	// other markup is ambiguous and reported as not recognized.
 	switch {
-	case strings.Contains(classes, "opened"), strings.Contains(classes, "past-day"):
+	case strings.Contains(classes, "opened"), resultLinkRe.MatchString(link):
 		return boxOpened, drawResult(classes, m[2])
-	case strings.Contains(classes, "current-day"), strings.Contains(classes, "today-case"):
-		if strings.HasSuffix(link, "/attempt") {
-			return boxToOpen, classes
-		}
-		// No longer links to the attempt: never report a closed box as opened.
-		return boxOpened, drawResult(classes, m[2])
+	case (strings.Contains(classes, "current-day") || strings.Contains(classes, "today-case")) && strings.HasSuffix(link, "/attempt"):
+		return boxToOpen, classes
 	}
 	return boxMissing, classes
 }
@@ -306,6 +305,10 @@ func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
 		return fmt.Errorf("refused redirect to %s over %s", req.URL.Host, req.URL.Scheme)
 	case via[0].Method == http.MethodPost && req.URL.Host != c.adventURL.Host:
 		return fmt.Errorf("refused form redirect to %s", req.URL.Host)
+	}
+	// Go sends the previous URL as Referer, with the game token in its query.
+	if ref := req.Header.Get("Referer"); ref != "" {
+		req.Header.Set("Referer", stripQuery(ref))
 	}
 	return nil
 }
