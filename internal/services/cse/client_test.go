@@ -2,6 +2,7 @@ package cse
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -227,9 +228,19 @@ func TestCookieIdentity(t *testing.T) {
 }
 
 func TestRedactBearer(t *testing.T) {
-	// As url.Parse reports a link with an invalid escape.
-	err := &url.Error{Op: "parse", URL: "https://wonder.example.com/fr/play/%zz?bearer=secret-token&x=1", Err: url.EscapeError("%zz")}
-	if got := redactBearer(err).Error(); strings.Contains(got, "secret-token") || !strings.Contains(got, "bearer=REDACTED") {
-		t.Fatalf("redacted error: %s", got)
+	for _, err := range []error{
+		// As url.Parse reports a link with an invalid escape.
+		&url.Error{Op: "parse", URL: "https://wonder.example.com/fr/play/%zz?bearer=secret-token&x=1", Err: url.EscapeError("%zz")},
+		// A failed request to a URL nesting the token, URL-encoded.
+		&url.Error{Op: "Get", URL: "https://wonder.example.com/login?next=%2Ffr%2Fplay%3Fbearer%3Dsecret-token", Err: errors.New("timeout")},
+		// An unreadable redirect, quoted in the message itself.
+		errors.New(`Get "/fr": parse "https://wonder.example.com/%zz?Bearer=secret-token": invalid URL escape`),
+	} {
+		if got := redactBearer(err).Error(); strings.Contains(got, "secret-token") {
+			t.Errorf("token left in %q", got)
+		}
+	}
+	if redactBearer(nil) != nil {
+		t.Error("nil error changed")
 	}
 }

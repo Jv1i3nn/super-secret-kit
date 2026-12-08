@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 
@@ -94,7 +95,7 @@ func tempoAPIKeyPrompt(apiURL string) string {
 // requireHTTPS rejects a CSE URL the client would refuse: the login sends the
 // password there.
 func requireHTTPS(pageURL string) error {
-	if !strings.HasPrefix(pageURL, "https://") {
+	if u, err := url.Parse(pageURL); err != nil || u.Scheme != "https" {
 		return fmt.Errorf("CSE_ADVENT_URL must start with https:// (got %q)", pageURL)
 	}
 	return nil
