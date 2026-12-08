@@ -61,31 +61,36 @@ func fakeCrontab(t *testing.T, withAnacron bool) string {
 }
 
 func TestCSECronInstallUninstall(t *testing.T) {
-	const other = "0 12 * * * other job\n"
+	// Not ours: a job of the user running the same command, and their own
+	// anacrontab in the ssk dir.
+	const other = "0 12 * * * other job\n0 9 * * * ssk cse advent # mine\n"
 	for _, withAnacron := range []bool{true, false} {
 		file := fakeCrontab(t, withAnacron)
 		sskDir := t.TempDir()
-		if err := os.WriteFile(file, []byte(other), 0o600); err != nil {
-			t.Fatal(err)
+		ownTab := filepath.Join(sskDir, "anacrontab")
+		for path, content := range map[string]string{file: other, ownTab: "1 5 mine true\n"} {
+			if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 
 		for range 2 { // the second install must not add a line
-			if err := installCSECron(sskDir); err != nil {
+			if err := installCSECron(sskDir, "https://cse.example.com/com/page/1"); err != nil {
 				t.Fatal(err)
 			}
 		}
 		crontab, _ := os.ReadFile(file)
 		lines := strings.Split(strings.TrimSpace(string(crontab)), "\n")
-		if len(lines) != 2 || lines[0]+"\n" != other {
+		if len(lines) != 3 || strings.Join(lines[:2], "\n")+"\n" != other || !strings.HasSuffix(lines[2], " "+cseCronMarker) {
 			t.Fatalf("anacron=%v crontab:\n%s", withAnacron, crontab)
 		}
 		tab, tabErr := os.ReadFile(filepath.Join(sskDir, cseAnacrontab))
 		if withAnacron {
-			if !strings.HasPrefix(lines[1], "@hourly ") || tabErr != nil || !strings.Contains(string(tab), "\n1 5 cse-advent '") {
-				t.Fatalf("anacron entry %q, anacrontab %q (%v)", lines[1], tab, tabErr)
+			if !strings.HasPrefix(lines[2], "@hourly ") || tabErr != nil || !strings.Contains(string(tab), "\n1 5 cse-advent CSE_ADVENT_URL='https://cse.example.com/com/page/1' '") {
+				t.Fatalf("anacron entry %q, anacrontab %q (%v)", lines[2], tab, tabErr)
 			}
-		} else if !strings.HasPrefix(lines[1], cseCronSchedule+" '") || tabErr == nil {
-			t.Fatalf("cron entry %q, anacrontab error %v", lines[1], tabErr)
+		} else if !strings.HasPrefix(lines[2], cseCronSchedule+" CSE_ADVENT_URL='https://cse.example.com/com/page/1' '") || tabErr == nil {
+			t.Fatalf("cron entry %q, anacrontab error %v", lines[2], tabErr)
 		}
 
 		if removed, err := uninstallCSECron(sskDir); err != nil || !removed {
@@ -97,6 +102,9 @@ func TestCSECronInstallUninstall(t *testing.T) {
 		}
 		if _, err := os.Stat(filepath.Join(sskDir, cseAnacrontab)); err == nil {
 			t.Fatal("anacrontab not removed")
+		}
+		if _, err := os.Stat(ownTab); err != nil {
+			t.Fatalf("user anacrontab removed: %v", err)
 		}
 		if removed, err := uninstallCSECron(sskDir); err != nil || removed {
 			t.Fatalf("second uninstall: %v, %v", removed, err)
