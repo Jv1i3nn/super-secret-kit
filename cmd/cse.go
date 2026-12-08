@@ -30,7 +30,11 @@ const cseCronSchedule = "0 * * 12 *"
 
 // cseAnacrontab holds the daily job that anacron, started every hour from the
 // user crontab, runs once a day, the first hour the machine is on.
-const cseAnacrontab = "anacrontab"
+const cseAnacrontab = "cse-advent.anacrontab"
+
+// cseCronMarker ends the crontab entries ssk installs: only those are
+// replaced or removed.
+const cseCronMarker = "# ssk:cse-advent"
 
 // anacronPaths are tried when anacron is not on PATH: it lives in sbin, which
 // some distributions leave out of the PATH of users.
@@ -158,16 +162,10 @@ func runCSEAdvent() (string, error) {
 	}
 
 	if cseInstallCron {
-		// cron does not inherit the shell environment: keep the URL in .env.
-		if os.Getenv("CSE_ADVENT_URL") != "" {
-			if saveErr := config.SaveServiceURL("CSE_ADVENT_URL", adventURL); saveErr != nil {
-				return "", fmt.Errorf("failed to save CSE_ADVENT_URL for cron: %w", saveErr)
-			}
-		}
 		if _, statErr := os.Stat(filepath.Join(sskDir, cse.CookieFile)); statErr != nil {
 			fmt.Println("⚠️ No CSE session yet: run 'ssk cse advent' by hand once, cron cannot enter the emailed code.")
 		}
-		return "", installCSECron(sskDir)
+		return "", installCSECron(sskDir, adventURL)
 	}
 
 	credsService, err := initCredentialsService()
@@ -304,8 +302,9 @@ func notifyDesktop(title, body string, critical bool) {
 }
 
 // installCSECron replaces any previous entry, to follow a moved binary or
-// config.
-func installCSECron(sskDir string) error {
+// config. The job gets the URL resolved now, which the environment or the
+// config may no longer give it.
+func installCSECron(sskDir, adventURL string) error {
 	command, err := cseCommand()
 	if err != nil {
 		return err
@@ -315,12 +314,12 @@ func installCSECron(sskDir string) error {
 		return err
 	}
 	tab := filepath.Join(sskDir, cseAnacrontab)
-	kept, _ := withoutCSEEntries(current, tab)
-	job := command + " cse advent >> " + shellQuote(filepath.Join(sskDir, "cse-advent.log")) + " 2>&1"
+	kept, _ := withoutCSEEntries(current)
+	job := "CSE_ADVENT_URL=" + shellQuote(adventURL) + " " + command + " cse advent >> " + shellQuote(filepath.Join(sskDir, "cse-advent.log")) + " 2>&1"
 
 	anacron := findAnacron()
 	if anacron == "" {
-		entry := cseCronSchedule + " " + strings.ReplaceAll(job, "%", `\%`)
+		entry := cseCronSchedule + " " + strings.ReplaceAll(job, "%", `\%`) + " " + cseCronMarker
 		if err := appendCrontab(kept, entry); err != nil {
 			return err
 		}
@@ -328,14 +327,14 @@ func installCSECron(sskDir string) error {
 		return nil
 	}
 
-	spool := filepath.Join(sskDir, "anacron")
+	spool := filepath.Join(sskDir, "cse-advent.anacron")
 	if err := os.MkdirAll(spool, 0o700); err != nil {
 		return fmt.Errorf("failed to create anacron spool: %w", err)
 	}
 	if err := os.WriteFile(tab, []byte("SHELL=/bin/sh\n1 5 cse-advent "+job+"\n"), 0o600); err != nil {
 		return fmt.Errorf("failed to write anacrontab: %w", err)
 	}
-	entry := "@hourly " + cronQuote(anacron) + " -s -t " + cronQuote(tab) + " -S " + cronQuote(spool)
+	entry := "@hourly " + cronQuote(anacron) + " -s -t " + cronQuote(tab) + " -S " + cronQuote(spool) + " " + cseCronMarker
 	if err := appendCrontab(kept, entry); err != nil {
 		return err
 	}
@@ -355,13 +354,13 @@ func findAnacron() string {
 	return ""
 }
 
-// withoutCSEEntries drops the lines running this command or anacron on its
-// anacrontab, and reports whether there were any.
-func withoutCSEEntries(crontab, tab string) (string, bool) {
+// withoutCSEEntries drops the entries ssk installed, and reports whether
+// there were any.
+func withoutCSEEntries(crontab string) (string, bool) {
 	var kept strings.Builder
 	found := false
 	for _, line := range strings.SplitAfter(crontab, "\n") {
-		if strings.Contains(line, " cse advent") || strings.Contains(line, cronQuote(tab)) {
+		if strings.HasSuffix(strings.TrimRight(line, "\r\n"), " "+cseCronMarker) {
 			found = true
 			continue
 		}
@@ -378,7 +377,7 @@ func uninstallCSECron(sskDir string) (bool, error) {
 		return false, err
 	}
 	tab := filepath.Join(sskDir, cseAnacrontab)
-	kept, removed := withoutCSEEntries(current, tab)
+	kept, removed := withoutCSEEntries(current)
 	if removed {
 		if err := writeCrontab(kept); err != nil {
 			return false, err

@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -174,25 +175,79 @@ func stripQuery(link string) string {
 	return path
 }
 
+// storedCookie is a cookie as the site set it, with the HTTPS URL that set it:
+// restored through that URL, it keeps its scope and attributes.
+type storedCookie struct {
+	Origin string       `json:"origin"`
+	Cookie *http.Cookie `json:"cookie"`
+}
+
+// recordingJar is a cookie jar that only accepts cookies set over HTTPS and
+// remembers them, since cookiejar.Jar cannot list what it holds.
+type recordingJar struct {
+	*cookiejar.Jar
+	mu      sync.Mutex
+	cookies map[string]storedCookie
+}
+
+func (j *recordingJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	if u.Scheme != "https" {
+		return
+	}
+	j.Jar.SetCookies(u, cookies)
+	origin := url.URL{Scheme: u.Scheme, Host: u.Host, Path: u.Path}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	for _, ck := range cookies {
+		stored := *ck
+		stored.Raw, stored.Unparsed, stored.RawExpires = "", nil, ""
+		if stored.MaxAge > 0 {
+			stored.Expires, stored.MaxAge = time.Now().Add(time.Duration(stored.MaxAge)*time.Second), 0
+		}
+		key := u.Host + "|" + stored.Domain + "|" + stored.Path + "|" + stored.Name
+		if stored.MaxAge < 0 || (!stored.Expires.IsZero() && stored.Expires.Before(time.Now())) {
+			delete(j.cookies, key)
+			continue
+		}
+		j.cookies[key] = storedCookie{Origin: origin.String(), Cookie: &stored}
+	}
+}
+
 // Client keeps the CSE session cookies between runs so the emailed
 // second-factor code is only needed when the session expires.
 type Client struct {
 	http      *http.Client
+	jar       *recordingJar
 	dir       string
 	adventURL *url.URL // CSE page linking to the advent calendar
 }
 
 // NewClient keeps its session in dir. adventURL is the CSE page linking to
-// the advent calendar; the login form is looked up on the same host.
+// the advent calendar; the login form is looked up on the same host. Only
+// HTTPS is used, and forms are only posted to that host.
 func NewClient(dir, adventURL string) (*Client, error) {
 	u, err := url.Parse(adventURL)
-	if err != nil || u.Host == "" {
-		return nil, fmt.Errorf("invalid CSE advent page URL %q", adventURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return nil, fmt.Errorf("invalid CSE advent page URL %q: an https:// URL is required", adventURL)
 	}
-	jar, _ := cookiejar.New(nil) // never fails with nil options
-	c := &Client{http: &http.Client{Jar: jar, Timeout: 30 * time.Second}, dir: dir, adventURL: u}
+	inner, _ := cookiejar.New(nil) // never fails with nil options
+	jar := &recordingJar{Jar: inner, cookies: map[string]storedCookie{}}
+	c := &Client{jar: jar, dir: dir, adventURL: u}
+	c.http = &http.Client{Jar: jar, Timeout: 30 * time.Second, CheckRedirect: c.checkRedirect}
 	c.loadCookies()
 	return c, nil
+}
+
+func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
+	switch {
+	case len(via) >= 10:
+		return errors.New("stopped after 10 redirects")
+	case req.URL.Scheme != "https":
+		return fmt.Errorf("refused redirect to %s over %s", req.URL.Host, req.URL.Scheme)
+	case via[0].Method == http.MethodPost && req.URL.Host != c.adventURL.Host:
+		return fmt.Errorf("refused form redirect to %s", req.URL.Host)
+	}
+	return nil
 }
 
 func (c *Client) loadCookies() {
@@ -200,18 +255,28 @@ func (c *Client) loadCookies() {
 	if err != nil {
 		return
 	}
-	var cookies []*http.Cookie
-	if json.Unmarshal(data, &cookies) == nil {
-		c.http.Jar.SetCookies(c.adventURL.ResolveReference(&url.URL{Path: "/"}), cookies)
+	var stored []storedCookie
+	if json.Unmarshal(data, &stored) != nil {
+		return // older format: sign in again
+	}
+	for _, sc := range stored {
+		origin, err := url.Parse(sc.Origin)
+		if err == nil && sc.Cookie != nil {
+			c.jar.SetCookies(origin, []*http.Cookie{sc.Cookie}) // ignores non-HTTPS origins
+		}
 	}
 }
 
 func (c *Client) saveCookies() error {
-	cookies := c.http.Jar.Cookies(c.adventURL) // deepest path we use: also returns /com-scoped cookies
-	for _, ck := range cookies {
-		ck.Path = "/"
+	c.jar.mu.Lock()
+	stored := make([]storedCookie, 0, len(c.jar.cookies))
+	for _, sc := range c.jar.cookies {
+		if sc.Cookie.Expires.IsZero() || sc.Cookie.Expires.After(time.Now()) {
+			stored = append(stored, sc)
+		}
 	}
-	data, err := json.Marshal(cookies)
+	c.jar.mu.Unlock()
+	data, err := json.Marshal(stored)
 	if err != nil {
 		return err
 	}
@@ -229,9 +294,16 @@ func (c *Client) dump(name, page string) string {
 }
 
 func (c *Client) do(req *http.Request) (string, *url.URL, error) {
+	if req.URL.Scheme != "https" {
+		return "", nil, fmt.Errorf("refused request to %s over %s", req.URL.Host, req.URL.Scheme)
+	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)")
 	resp, err := c.http.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = stripQuery(urlErr.URL) // may carry the bearer token
+		}
 		return "", nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -257,6 +329,9 @@ func (c *Client) post(base *url.URL, action string, values url.Values) (string, 
 	target, err := base.Parse(action)
 	if err != nil {
 		return "", nil, err
+	}
+	if target.Scheme != "https" || target.Host != c.adventURL.Host {
+		return "", nil, fmt.Errorf("refused to post a form to %s://%s", target.Scheme, target.Host)
 	}
 	req, err := http.NewRequest(http.MethodPost, target.String(), strings.NewReader(values.Encode()))
 	if err != nil {

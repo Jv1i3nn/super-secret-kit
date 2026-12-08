@@ -1,7 +1,13 @@
 package cse
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -91,5 +97,87 @@ func TestSignedOut(t *testing.T) {
 	login, _ := url.Parse("https://cse.example.com/login_site.php?back_url=%2Fcom")
 	if !signedOut(login, "") {
 		t.Fatal("login redirect taken for signed in")
+	}
+}
+
+// tlsClient returns a client for an HTTPS test server, keeping its session in
+// a temporary dir.
+func tlsClient(t *testing.T, srv *httptest.Server, dir string) *Client {
+	c, err := NewClient(dir, srv.URL+"/com/page/1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.http.Transport = srv.Client().Transport
+	return c
+}
+
+func TestSessionCookies(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.SetCookie(w, &http.Cookie{Name: "sid", Value: "abc", Path: "/com", Secure: true, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: "old", Value: "x", Path: "/", MaxAge: -1})
+	}))
+	defer srv.Close()
+	dir := t.TempDir()
+
+	c := tlsClient(t, srv, dir)
+	if _, _, err := c.get(srv.URL + "/com/page/1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.saveCookies(); err != nil {
+		t.Fatal(err)
+	}
+	var stored []storedCookie
+	data, _ := os.ReadFile(filepath.Join(dir, CookieFile))
+	if json.Unmarshal(data, &stored) != nil || len(stored) != 1 || !strings.HasPrefix(stored[0].Origin, "https://") ||
+		!stored[0].Cookie.HttpOnly || !stored[0].Cookie.Secure || stored[0].Cookie.Path != "/com" {
+		t.Fatalf("stored cookies: %s", data)
+	}
+
+	u, _ := url.Parse(srv.URL + "/com/page/1")
+	restored := tlsClient(t, srv, dir)
+	if got := restored.jar.Cookies(u); len(got) != 1 || got[0].Value != "abc" {
+		t.Fatalf("restored cookies: %v", got)
+	}
+	if got := restored.jar.Cookies(&url.URL{Scheme: "https", Host: "other.example.com", Path: "/com"}); len(got) != 0 {
+		t.Fatalf("cookie sent to another host: %v", got)
+	}
+
+	// A cookie claiming a plain HTTP origin is not restored.
+	data = []byte(`[{"origin":"http://` + u.Host + `/com","cookie":{"Name":"sid","Value":"abc"}}]`)
+	if err := os.WriteFile(filepath.Join(dir, CookieFile), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := tlsClient(t, srv, dir).jar.Cookies(u); len(got) != 0 {
+		t.Fatalf("HTTP-origin cookie restored: %v", got)
+	}
+}
+
+func TestRequestChecks(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/to-http":
+			http.Redirect(w, r, "http://"+r.Host+"/", http.StatusFound)
+		case "/to-other":
+			http.Redirect(w, r, "https://other.example.com/", http.StatusFound)
+		}
+	}))
+	defer srv.Close()
+	c := tlsClient(t, srv, t.TempDir())
+	base, _ := url.Parse(srv.URL + "/com/login")
+
+	if _, err := NewClient(t.TempDir(), "http://cse.example.com/com/page/1"); err == nil {
+		t.Error("plain HTTP advent page accepted")
+	}
+	if _, _, err := c.post(base, "https://other.example.com/login", url.Values{"password": {"secret"}}); err == nil {
+		t.Error("form posted to another host")
+	}
+	if _, _, err := c.post(base, "/to-other", nil); err == nil || !strings.Contains(err.Error(), "refused form redirect") {
+		t.Errorf("form redirect to another host: %v", err)
+	}
+	if _, _, err := c.get(srv.URL + "/to-http"); err == nil || !strings.Contains(err.Error(), "refused redirect") {
+		t.Errorf("redirect to HTTP: %v", err)
+	}
+	if _, _, err := c.get("https://127.0.0.1:1/attempt?bearer=secret-token"); err == nil || strings.Contains(err.Error(), "secret-token") {
+		t.Errorf("bearer in error: %v", err)
 	}
 }
