@@ -154,19 +154,27 @@ const (
 )
 
 // boxState finds the box of day in the calendar page by its number:
-// <a class="day past-day opened-lost-day" ...><span class="day-picto"></span><span class="day-number">7</span>
+// <a class="day  current-day" href=".../attempt?bearer=..."><span class="day-picto"></span><span class="day-number">8</span>
+// It returns the box classes, to show them.
 func boxState(calendar string, day int) (int, string) {
-	re := regexp.MustCompile(fmt.Sprintf(`<(?:a|span)\b[^>]*class="(day\b[^"]*)"[^>]*>\s*<span class="day-picto"></span>\s*<span class="day-number">%d</span>`, day))
+	re := regexp.MustCompile(fmt.Sprintf(`(<(?:a|span)\b[^>]*\bclass="day\b[^>]*>)\s*<span class="day-picto"></span>\s*<span class="day-number">%d</span>`, day))
 	m := re.FindStringSubmatch(calendar)
-	switch {
-	case m == nil:
+	if m == nil {
 		return boxMissing, ""
-	case strings.Contains(m[1], "today-case"):
-		return boxToOpen, m[1]
-	case strings.Contains(m[1], "past-day") || strings.Contains(m[1], "opened"):
-		return boxOpened, m[1]
 	}
-	return boxMissing, m[1]
+	attrs := parseAttrs(m[1])
+	classes := attrs["class"]
+	link, _, _ := strings.Cut(attrs["href"], "?")
+	switch {
+	case strings.Contains(classes, "opened"), strings.Contains(classes, "past-day"):
+		return boxOpened, classes
+	case strings.Contains(classes, "current-day"), strings.Contains(classes, "today-case"):
+		if strings.HasSuffix(link, "/attempt") {
+			return boxToOpen, classes
+		}
+		return boxOpened, classes // no longer links to the attempt: never report a closed box as opened
+	}
+	return boxMissing, classes
 }
 
 // stripQuery hides the query of a link, which may carry a bearer token.

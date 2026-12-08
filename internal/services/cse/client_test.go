@@ -74,12 +74,14 @@ func TestPageToken(t *testing.T) {
 }
 
 func TestBoxState(t *testing.T) {
-	calendar := `<script>var todayCase=$(".today-case")</script>` +
-		`<div class="day-container"><a class="day  past-day opened-lost-day" href="/fr/play/advent-calendar/92/show-past-attempt/1"><span class="day-picto"></span><span class="day-number">7</span><span class="day-detail">Oups...</span></a></div>` +
-		`<div class="day-container"><span class="day today-case"><span class="day-picto"></span><span class="day-number">8</span><span class="day-detail"></span></span></div>` +
+	// Markup of the real calendar on December 8th, bearer removed.
+	calendar := `<div class="day-container"><a class="day  past-day opened-lost-day" href="/fr/play/advent-calendar/92/show-past-attempt/1?bearer=x"><span class="day-picto"></span><span class="day-number">7</span><span class="day-detail">Oups...</span></a></div>` +
+		`<div class="day-container"><a class="day  current-day" href="/fr/play/advent-calendar/92/attempt?bearer=x"><span class="day-picto"></span><span class="day-number">8</span><span class="day-detail">Éclater</span></a></div>` +
 		`<div class="day-container"><span class="day "><span class="day-picto"></span><span class="day-number">9</span><span class="day-detail"></span></span></div>` +
-		`<div class="day-container"><span class="day current-day"><span class="day-picto"></span><span class="day-number">10</span></span></div>`
-	for day, want := range map[int]int{7: boxOpened, 8: boxToOpen, 9: boxMissing, 10: boxMissing, 17: boxMissing} {
+		`<div class="day-container"><a class="day  current-day" href="/fr/play/advent-calendar/92/show-attempt/2?bearer=x"><span class="day-picto"></span><span class="day-number">10</span></a></div>` +
+		`<div class="day-container"><a class="day current-day opened-won-day" href="/fr/play/advent-calendar/92/attempt?bearer=x"><span class="day-picto"></span><span class="day-number">11</span></a></div>` +
+		`<div class="day-container"><span class="day day-empty"></span></div>`
+	for day, want := range map[int]int{7: boxOpened, 8: boxToOpen, 9: boxMissing, 10: boxOpened, 11: boxOpened, 17: boxMissing} {
 		if got, classes := boxState(calendar, day); got != want {
 			t.Errorf("day %d: state %d (%q), want %d", day, got, classes, want)
 		}
