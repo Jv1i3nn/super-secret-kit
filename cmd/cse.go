@@ -400,6 +400,9 @@ func readCrontab() (string, error) {
 	list := exec.Command("crontab", "-l")
 	list.Stderr = &stderr
 	current, err := list.Output()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", nil // no cron, so no entry: writing one fails with a clear error
+	}
 	// "no crontab for <user>" is the only error that means "empty": any other
 	// one must stop us, or rewriting the crontab would wipe existing entries.
 	if err != nil && !strings.Contains(stderr.String(), "no crontab") {
