@@ -86,6 +86,15 @@ func TestBoxState(t *testing.T) {
 			t.Errorf("day %d: state %d (%q), want %d", day, got, classes, want)
 		}
 	}
+	if _, result := boxState(calendar, 7); result != "lost: Oups..." {
+		t.Errorf("day 7 result: %q", result)
+	}
+	if _, result := boxState(calendar, 11); result != "won" {
+		t.Errorf("day 11 result: %q", result)
+	}
+	if got := drawResult("day  past-day", ""); got != "result unknown (day past-day)" {
+		t.Errorf("unknown result: %q", got)
+	}
 }
 
 func TestSignedOut(t *testing.T) {

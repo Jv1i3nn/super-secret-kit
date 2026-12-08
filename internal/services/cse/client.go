@@ -36,7 +36,6 @@ var (
 	wonderRe = regexp.MustCompile(`https://wonder\.prowebce\.net[^"'\s<>]*`)
 	linkRe   = regexp.MustCompile(`(?i)(?:href|src)="([^"]*(?:wonder|advent)[^"]*)"`)
 	boardRe  = regexp.MustCompile(`/advent-calendar/(\d+)`)
-	titleRe  = regexp.MustCompile(`(?is)<title>\s*(.*?)\s*</title>`)
 	tokenRe  = regexp.MustCompile(`jwtUserToken\s*=\s*"([^"]+)"`)
 	assetRe  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(\?|$)`)
 	// email choices of the MFA page: <input type="radio" ... value="P" /> jo***oe@example.com
@@ -155,9 +154,9 @@ const (
 
 // boxState finds the box of day in the calendar page by its number:
 // <a class="day  current-day" href=".../attempt?bearer=..."><span class="day-picto"></span><span class="day-number">8</span>
-// It returns the box classes, to show them.
+// It also returns the result of the draw shown on the box, if any.
 func boxState(calendar string, day int) (int, string) {
-	re := regexp.MustCompile(fmt.Sprintf(`(<(?:a|span)\b[^>]*\bclass="day\b[^>]*>)\s*<span class="day-picto"></span>\s*<span class="day-number">%d</span>`, day))
+	re := regexp.MustCompile(fmt.Sprintf(`(<(?:a|span)\b[^>]*\bclass="day\b[^>]*>)\s*<span class="day-picto"></span>\s*<span class="day-number">%d</span>\s*(?:<span class="day-detail">([^<]*)</span>)?`, day))
 	m := re.FindStringSubmatch(calendar)
 	if m == nil {
 		return boxMissing, ""
@@ -167,14 +166,31 @@ func boxState(calendar string, day int) (int, string) {
 	link, _, _ := strings.Cut(attrs["href"], "?")
 	switch {
 	case strings.Contains(classes, "opened"), strings.Contains(classes, "past-day"):
-		return boxOpened, classes
+		return boxOpened, drawResult(classes, m[2])
 	case strings.Contains(classes, "current-day"), strings.Contains(classes, "today-case"):
 		if strings.HasSuffix(link, "/attempt") {
 			return boxToOpen, classes
 		}
-		return boxOpened, classes // no longer links to the attempt: never report a closed box as opened
+		// No longer links to the attempt: never report a closed box as opened.
+		return boxOpened, drawResult(classes, m[2])
 	}
 	return boxMissing, classes
+}
+
+// drawResult reads the result of an opened box: its classes tell lost or won
+// (opened-lost-day), its detail is the text the site shows ("Oups...").
+func drawResult(classes, detail string) string {
+	result := "result unknown (" + strings.Join(strings.Fields(classes), " ") + ")"
+	switch {
+	case strings.Contains(classes, "lost"):
+		result = "lost"
+	case strings.Contains(classes, "won"), strings.Contains(classes, "win"):
+		result = "won"
+	}
+	if detail = strings.TrimSpace(html.UnescapeString(detail)); detail != "" {
+		result += ": " + detail
+	}
+	return result
 }
 
 // stripQuery hides the query of a link, which may carry a bearer token.
@@ -492,7 +508,7 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 	state, classes := boxState(calendar, day)
 	switch state {
 	case boxOpened:
-		return fmt.Sprintf("%s: box %d is already open (%s).", NothingToOpen, day, classes), nil
+		return fmt.Sprintf("%s: box %d is already open, %s", NothingToOpen, day, classes), nil
 	case boxMissing:
 		return "", fmt.Errorf("box %d not recognized in the advent calendar (page saved to %s)", day, c.dump("calendar", calendar))
 	}
@@ -507,12 +523,9 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to reload advent calendar: %w", err)
 	}
-	if state, classes = boxState(calendar, day); state != boxOpened {
+	state, drawn := boxState(calendar, day)
+	if state != boxOpened {
 		return "", fmt.Errorf("box %d is not open after opening it, landed on %s (page saved to %s)", day, ru.Path, c.dump("attempt", result))
 	}
-	outcome := fmt.Sprintf("Box %d opened (%s)", day, classes)
-	if m := titleRe.FindStringSubmatch(result); m != nil {
-		outcome += ": " + html.UnescapeString(m[1])
-	}
-	return outcome, nil
+	return fmt.Sprintf("Box %d opened, %s", day, drawn), nil
 }
