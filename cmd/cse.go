@@ -279,6 +279,11 @@ func cseFailureMessage(err error) string {
 	if cmdErr != nil {
 		command = "ssk"
 	}
+	// The scheduled job sets the URL chosen at install: rerun with it, so the
+	// session refreshed by hand is the one the job uses.
+	if pageURL := os.Getenv("CSE_ADVENT_URL"); pageURL != "" {
+		command = "CSE_ADVENT_URL=" + shellQuote(pageURL) + " " + command
+	}
 	return fmt.Sprintf("%v\n\nRun it again in a terminal:\n%s cse advent", err, command)
 }
 

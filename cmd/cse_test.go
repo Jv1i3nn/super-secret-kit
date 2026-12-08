@@ -48,9 +48,14 @@ func TestAdventSeason(t *testing.T) {
 }
 
 func TestCSEFailureMessage(t *testing.T) {
+	t.Setenv("CSE_ADVENT_URL", "")
 	msg := cseFailureMessage(errors.New("session expired"))
-	if !strings.Contains(msg, "session expired") || !strings.Contains(msg, " cse advent") {
+	if !strings.Contains(msg, "session expired") || !strings.Contains(msg, " cse advent") || strings.Contains(msg, "CSE_ADVENT_URL") {
 		t.Fatalf("failure message: %q", msg)
+	}
+	t.Setenv("CSE_ADVENT_URL", "https://cse.example.com/com/page/1")
+	if msg := cseFailureMessage(errors.New("session expired")); !strings.Contains(msg, "\nCSE_ADVENT_URL='https://cse.example.com/com/page/1' '") {
+		t.Fatalf("failure message without the job URL: %q", msg)
 	}
 }
 

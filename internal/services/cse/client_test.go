@@ -82,8 +82,11 @@ func TestBoxState(t *testing.T) {
 		`<div class="day-container"><span class="day "><span class="day-picto"></span><span class="day-number">9</span><span class="day-detail"></span></span></div>` +
 		`<div class="day-container"><a class="day  current-day" href="/fr/play/advent-calendar/92/show-attempt/2?bearer=x"><span class="day-picto"></span><span class="day-number">10</span></a></div>` +
 		`<div class="day-container"><a class="day current-day opened-won-day" href="/fr/play/advent-calendar/92/attempt?bearer=x"><span class="day-picto"></span><span class="day-number">11</span></a></div>` +
+		`<div class="day-container"><a class="day  past-day" href="/fr/play/advent-calendar/92/attempt?bearer=x"><span class="day-picto"></span><span class="day-number">12</span></a></div>` +
+		`<div class="day-container"><span class="day current-day"><span class="day-picto"></span><span class="day-number">13</span></span></div>` +
 		`<div class="day-container"><span class="day day-empty"></span></div>`
-	for day, want := range map[int]int{7: boxOpened, 8: boxToOpen, 9: boxMissing, 10: boxOpened, 11: boxOpened, 17: boxMissing} {
+	// 12 (past, no result) and 13 (today, no link) are ambiguous: not reported as opened.
+	for day, want := range map[int]int{7: boxOpened, 8: boxToOpen, 9: boxMissing, 10: boxOpened, 11: boxOpened, 12: boxMissing, 13: boxMissing, 17: boxMissing} {
 		if got, classes := boxState(calendar, day); got != want {
 			t.Errorf("day %d: state %d (%q), want %d", day, got, classes, want)
 		}
@@ -94,8 +97,8 @@ func TestBoxState(t *testing.T) {
 	if _, result := boxState(calendar, 11); result != "won" {
 		t.Errorf("day 11 result: %q", result)
 	}
-	if got := drawResult("day  past-day", ""); got != "result unknown (day past-day)" {
-		t.Errorf("unknown result: %q", got)
+	if _, result := boxState(calendar, 10); result != "result unknown (day current-day)" {
+		t.Errorf("day 10 result: %q", result)
 	}
 }
 
@@ -242,5 +245,24 @@ func TestRedactBearer(t *testing.T) {
 	}
 	if redactBearer(nil) != nil {
 		t.Error("nil error changed")
+	}
+}
+
+func TestRedirectReferer(t *testing.T) {
+	var referer string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/game" {
+			http.Redirect(w, r, "/landing", http.StatusFound)
+			return
+		}
+		referer = r.Referer()
+	}))
+	defer srv.Close()
+	c := tlsClient(t, srv, t.TempDir())
+	if _, _, err := c.get(srv.URL + "/game?bearer=secret-token"); err != nil {
+		t.Fatal(err)
+	}
+	if referer != srv.URL+"/game" {
+		t.Fatalf("Referer after redirect: %q", referer)
 	}
 }
