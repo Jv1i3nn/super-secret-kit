@@ -69,9 +69,16 @@ func ensureCSEAdventURL(cfg *config.Config) (string, error) {
 		cfg.CSEAdventURL = saved
 	}
 	if cfg.CSEAdventURL != "" {
-		return config.NormalizeBaseURL(cfg.CSEAdventURL)
+		pageURL, err := config.NormalizeBaseURL(cfg.CSEAdventURL)
+		if err == nil {
+			err = requireHTTPS(pageURL)
+		}
+		return pageURL, err
 	}
 	pageURL, err := promptServiceURL("CSE advent calendar page", "CSE_ADVENT_URL", "https://your-cse.example.com/com/page/1234", os.Stdin, os.Stderr, func(value string) error {
+		if err := requireHTTPS(value); err != nil {
+			return err
+		}
 		return config.SaveServiceURL("CSE_ADVENT_URL", value)
 	})
 	if err == nil {
@@ -82,4 +89,13 @@ func ensureCSEAdventURL(cfg *config.Config) (string, error) {
 
 func tempoAPIKeyPrompt(apiURL string) string {
 	return fmt.Sprintf("Please set your Jira tempo API key (%s/plugins/servlet/ac/io.tempo.jira/tempo-app#!/configuration/api-integration).", strings.TrimRight(apiURL, "/"))
+}
+
+// requireHTTPS rejects a CSE URL the client would refuse: the login sends the
+// password there.
+func requireHTTPS(pageURL string) error {
+	if !strings.HasPrefix(pageURL, "https://") {
+		return fmt.Errorf("CSE_ADVENT_URL must start with https:// (got %q)", pageURL)
+	}
+	return nil
 }

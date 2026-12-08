@@ -3,6 +3,7 @@ package cse
 import (
 	"encoding/json"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -190,5 +191,45 @@ func TestRequestChecks(t *testing.T) {
 	}
 	if _, _, err := c.get("https://127.0.0.1:1/attempt?bearer=secret-token"); err == nil || strings.Contains(err.Error(), "secret-token") {
 		t.Errorf("bearer in error: %v", err)
+	}
+}
+
+func TestCookieIdentity(t *testing.T) {
+	inner, _ := cookiejar.New(nil)
+	jar := &recordingJar{Jar: inner, cookies: map[string]storedCookie{}}
+	game, _ := url.Parse("https://wonder.example.com/fr/play")
+	cse, _ := url.Parse("https://cse.example.com/com/page")
+
+	// Set by one host, replaced then deleted by another through the parent domain.
+	jar.SetCookies(game, []*http.Cookie{{Name: "S", Value: "old", Domain: ".example.com", Path: "/"}})
+	jar.SetCookies(cse, []*http.Cookie{{Name: "S", Value: "new", Domain: "example.com", Path: "/"}})
+	if len(jar.cookies) != 1 {
+		t.Fatalf("replaced cookie stored twice: %v", jar.cookies)
+	}
+	for _, sc := range jar.cookies {
+		if sc.Cookie.Value != "new" {
+			t.Fatalf("stored value %q", sc.Cookie.Value)
+		}
+	}
+	jar.SetCookies(cse, []*http.Cookie{{Name: "S", Domain: "example.com", Path: "/", MaxAge: -1}})
+	if len(jar.cookies) != 0 {
+		t.Fatalf("deleted cookie kept: %v", jar.cookies)
+	}
+
+	// Without Path, cookies set from different directories are distinct.
+	a, _ := url.Parse("https://cse.example.com/a/x")
+	b, _ := url.Parse("https://cse.example.com/b/y")
+	jar.SetCookies(a, []*http.Cookie{{Name: "P", Value: "a"}})
+	jar.SetCookies(b, []*http.Cookie{{Name: "P", Value: "b"}})
+	if len(jar.cookies) != 2 {
+		t.Fatalf("default-path cookies merged: %v", jar.cookies)
+	}
+}
+
+func TestRedactBearer(t *testing.T) {
+	link := "https://wonder.example.com/fr/play/%" + "zz?bearer=secret-token&x=1" // invalid escape
+	_, err := url.Parse(link)
+	if got := redactBearer(err).Error(); strings.Contains(got, "secret-token") || !strings.Contains(got, "bearer=REDACTED") {
+		t.Fatalf("redacted error: %s", got)
 	}
 }
