@@ -649,7 +649,7 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 ``cse advent``
 ~~~~~~~~~~~~~~
 
-Se connecter au site CSE (plateforme ProwebCE) et ouvrir la case du jour du calendrier de l'avent. La commande ne fait rien si la case du jour est déjà ouverte.
+Se connecter au site CSE (plateforme ProwebCE), ouvrir la case du jour du calendrier de l'avent et afficher le résultat du tirage (gagné ou perdu, avec le texte affiché sur la case). Si la case du jour est déjà ouverte, la commande affiche seulement son résultat.
 
 .. code-block:: bash
 
