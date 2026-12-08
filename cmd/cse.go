@@ -23,14 +23,18 @@ import (
 )
 
 // cseCronSchedule is the fallback where anacron is missing (macOS): every
-// hour, December 1st to 24th, since cron does not catch up on missed runs and
-// a past box cannot be opened. Once the box is open a run only loads three
-// pages.
-const cseCronSchedule = "0 * 1-24 12 *"
+// hour of December, since cron does not catch up on missed runs and a past box
+// cannot be opened. Once the box is open a run only loads three pages, and a
+// run after the 24th removes the entry.
+const cseCronSchedule = "0 * * 12 *"
 
 // cseAnacrontab holds the daily job that anacron, started every hour from the
 // user crontab, runs once a day, the first hour the machine is on.
 const cseAnacrontab = "anacrontab"
+
+// anacronPaths are tried when anacron is not on PATH: it lives in sbin, which
+// some distributions leave out of the PATH of users.
+var anacronPaths = []string{"/usr/sbin/anacron", "/usr/local/sbin/anacron"}
 
 var (
 	cseInstallCron   bool
@@ -56,8 +60,8 @@ when the session expires. Without a terminal (cron) the command then fails
 without contacting the site: run it once by hand to refresh the session.
 
 --install-cron runs the command once a day with anacron, from the user
-crontab, or every hour of December 1st to 24th with cron where anacron is
-missing (macOS). Without a terminal, the result is shown as a desktop
+crontab, or every hour of December with cron where anacron is missing
+(macOS). Without a terminal, the result is shown as a desktop
 notification, with the command to run again on failure. After December 24th
 the next run removes the automatic run.
 
@@ -127,8 +131,12 @@ func runCSEAdvent() (string, error) {
 		}
 		return "", uninstallErr
 	}
+	season := adventSeason(time.Now())
+	if cseInstallCron && season == adventOver {
+		return "", errors.New("the advent calendar is over: install the automatic run from November 1st, a run after December 24th removes it")
+	}
 	if !cseInstallCron {
-		switch adventSeason(time.Now()) {
+		switch season {
 		case adventSoon:
 			fmt.Println("The advent calendar starts on December 1st.")
 			return "", nil
@@ -259,7 +267,11 @@ func cseCommand() (string, error) {
 	}
 	command := shellQuote(exe)
 	if cfgFile != "" {
-		command += " --config " + shellQuote(cfgFile)
+		abs, err := filepath.Abs(cfgFile) // cron runs from $HOME
+		if err != nil {
+			return "", fmt.Errorf("failed to resolve config path: %w", err)
+		}
+		command += " --config " + shellQuote(abs)
 	}
 	return command, nil
 }
@@ -291,6 +303,8 @@ func notifyDesktop(title, body string, critical bool) {
 	_ = notify.Run()
 }
 
+// installCSECron replaces any previous entry, to follow a moved binary or
+// config.
 func installCSECron(sskDir string) error {
 	command, err := cseCommand()
 	if err != nil {
@@ -300,24 +314,20 @@ func installCSECron(sskDir string) error {
 	if err != nil {
 		return err
 	}
+	tab := filepath.Join(sskDir, cseAnacrontab)
+	kept, _ := withoutCSEEntries(current, tab)
 	job := command + " cse advent >> " + shellQuote(filepath.Join(sskDir, "cse-advent.log")) + " 2>&1"
 
-	anacron, err := exec.LookPath("anacron")
-	if err != nil {
-		if strings.Contains(current, " cse advent") {
-			fmt.Println("✅ Cron entry already installed (crontab -l to check it).")
-			return nil
-		}
+	anacron := findAnacron()
+	if anacron == "" {
 		entry := cseCronSchedule + " " + strings.ReplaceAll(job, "%", `\%`)
-		if err := appendCrontab(current, entry); err != nil {
+		if err := appendCrontab(kept, entry); err != nil {
 			return err
 		}
-		fmt.Printf("✅ Cron entry installed (anacron not found):\n   %s\n", entry)
+		fmt.Printf("✅ Hourly cron entry installed (anacron not found):\n   %s\n", entry)
 		return nil
 	}
 
-	// Rewritten on each install, to follow a moved binary or config.
-	tab := filepath.Join(sskDir, cseAnacrontab)
 	spool := filepath.Join(sskDir, "anacron")
 	if err := os.MkdirAll(spool, 0o700); err != nil {
 		return fmt.Errorf("failed to create anacron spool: %w", err)
@@ -325,16 +335,39 @@ func installCSECron(sskDir string) error {
 	if err := os.WriteFile(tab, []byte("SHELL=/bin/sh\n1 5 cse-advent "+job+"\n"), 0o600); err != nil {
 		return fmt.Errorf("failed to write anacrontab: %w", err)
 	}
-	if strings.Contains(current, cronQuote(tab)) {
-		fmt.Printf("✅ Daily run already installed, %s updated.\n", tab)
-		return nil
-	}
 	entry := "@hourly " + cronQuote(anacron) + " -s -t " + cronQuote(tab) + " -S " + cronQuote(spool)
-	if err := appendCrontab(current, entry); err != nil {
+	if err := appendCrontab(kept, entry); err != nil {
 		return err
 	}
 	fmt.Printf("✅ Daily run installed with anacron (%s), started by the cron entry:\n   %s\n", tab, entry)
 	return nil
+}
+
+func findAnacron() string {
+	if path, err := exec.LookPath("anacron"); err == nil {
+		return path
+	}
+	for _, path := range anacronPaths {
+		if _, err := os.Stat(path); err == nil {
+			return path
+		}
+	}
+	return ""
+}
+
+// withoutCSEEntries drops the lines running this command or anacron on its
+// anacrontab, and reports whether there were any.
+func withoutCSEEntries(crontab, tab string) (string, bool) {
+	var kept strings.Builder
+	found := false
+	for _, line := range strings.SplitAfter(crontab, "\n") {
+		if strings.Contains(line, " cse advent") || strings.Contains(line, cronQuote(tab)) {
+			found = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	return kept.String(), found
 }
 
 // uninstallCSECron removes the cron entry and the anacrontab, and reports
@@ -345,17 +378,9 @@ func uninstallCSECron(sskDir string) (bool, error) {
 		return false, err
 	}
 	tab := filepath.Join(sskDir, cseAnacrontab)
-	var kept strings.Builder
-	removed := false
-	for _, line := range strings.SplitAfter(current, "\n") {
-		if strings.Contains(line, " cse advent") || strings.Contains(line, cronQuote(tab)) {
-			removed = true
-			continue
-		}
-		kept.WriteString(line)
-	}
+	kept, removed := withoutCSEEntries(current, tab)
 	if removed {
-		if err := writeCrontab(kept.String()); err != nil {
+		if err := writeCrontab(kept); err != nil {
 			return false, err
 		}
 	}

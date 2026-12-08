@@ -39,12 +39,12 @@ func TestCSEFailureMessage(t *testing.T) {
 	}
 }
 
-// fakeCrontab puts crontab (and anacron if asked) first on PATH, the crontab
-// stored in a file, and returns that file.
+// fakeCrontab puts crontab (and anacron if asked) alone on PATH, hides the
+// real anacron, and returns the file holding the crontab.
 func fakeCrontab(t *testing.T, withAnacron bool) string {
 	bin := t.TempDir()
 	file := filepath.Join(bin, "crontab.txt")
-	script := "#!/bin/sh\nif [ \"$1\" = -l ]; then cat '" + file + "' 2>/dev/null || { echo 'no crontab for john' >&2; exit 1; }; else cat > '" + file + "'; fi\n"
+	script := "#!/bin/sh\nif [ \"$1\" = -l ]; then /bin/cat '" + file + "' 2>/dev/null || { echo 'no crontab for john' >&2; exit 1; }; else /bin/cat > '" + file + "'; fi\n"
 	if err := os.WriteFile(filepath.Join(bin, "crontab"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +53,10 @@ func fakeCrontab(t *testing.T, withAnacron bool) string {
 			t.Fatal(err)
 		}
 	}
-	t.Setenv("PATH", bin+":/usr/bin:/bin") // no /usr/sbin: real anacron hidden
+	t.Setenv("PATH", bin)
+	saved := anacronPaths
+	anacronPaths = nil
+	t.Cleanup(func() { anacronPaths = saved })
 	return file
 }
 
