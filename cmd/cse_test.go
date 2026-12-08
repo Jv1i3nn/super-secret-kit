@@ -1,11 +1,102 @@
 package cmd
 
-import "testing"
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
 
 func TestCronQuote(t *testing.T) {
 	got := cronQuote("/home/John Doe/it's 100%/ssk")
 	want := `'/home/John Doe/it'\''s 100\%/ssk'`
 	if got != want {
 		t.Fatalf("cronQuote = %s, want %s", got, want)
+	}
+}
+
+func TestAdventSeason(t *testing.T) {
+	for date, want := range map[string]int{
+		"2026-11-30": adventSoon,
+		"2026-12-01": adventOpen,
+		"2026-12-24": adventOpen,
+		"2026-12-25": adventOver,
+		"2027-01-05": adventOver,
+	} {
+		day, _ := time.Parse(time.DateOnly, date)
+		if got := adventSeason(day); got != want {
+			t.Errorf("adventSeason(%s) = %d, want %d", date, got, want)
+		}
+	}
+}
+
+func TestCSEFailureMessage(t *testing.T) {
+	msg := cseFailureMessage(errors.New("session expired"))
+	if !strings.Contains(msg, "session expired") || !strings.Contains(msg, " cse advent") {
+		t.Fatalf("failure message: %q", msg)
+	}
+}
+
+// fakeCrontab puts crontab (and anacron if asked) first on PATH, the crontab
+// stored in a file, and returns that file.
+func fakeCrontab(t *testing.T, withAnacron bool) string {
+	bin := t.TempDir()
+	file := filepath.Join(bin, "crontab.txt")
+	script := "#!/bin/sh\nif [ \"$1\" = -l ]; then cat '" + file + "' 2>/dev/null || { echo 'no crontab for john' >&2; exit 1; }; else cat > '" + file + "'; fi\n"
+	if err := os.WriteFile(filepath.Join(bin, "crontab"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if withAnacron {
+		if err := os.WriteFile(filepath.Join(bin, "anacron"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin") // no /usr/sbin: real anacron hidden
+	return file
+}
+
+func TestCSECronInstallUninstall(t *testing.T) {
+	const other = "0 12 * * * other job\n"
+	for _, withAnacron := range []bool{true, false} {
+		file := fakeCrontab(t, withAnacron)
+		sskDir := t.TempDir()
+		if err := os.WriteFile(file, []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		for range 2 { // the second install must not add a line
+			if err := installCSECron(sskDir); err != nil {
+				t.Fatal(err)
+			}
+		}
+		crontab, _ := os.ReadFile(file)
+		lines := strings.Split(strings.TrimSpace(string(crontab)), "\n")
+		if len(lines) != 2 || lines[0]+"\n" != other {
+			t.Fatalf("anacron=%v crontab:\n%s", withAnacron, crontab)
+		}
+		tab, tabErr := os.ReadFile(filepath.Join(sskDir, cseAnacrontab))
+		if withAnacron {
+			if !strings.HasPrefix(lines[1], "@hourly ") || tabErr != nil || !strings.Contains(string(tab), "\n1 5 cse-advent '") {
+				t.Fatalf("anacron entry %q, anacrontab %q (%v)", lines[1], tab, tabErr)
+			}
+		} else if !strings.HasPrefix(lines[1], cseCronSchedule+" '") || tabErr == nil {
+			t.Fatalf("cron entry %q, anacrontab error %v", lines[1], tabErr)
+		}
+
+		if removed, err := uninstallCSECron(sskDir); err != nil || !removed {
+			t.Fatalf("uninstall: %v, %v", removed, err)
+		}
+		crontab, _ = os.ReadFile(file)
+		if string(crontab) != other {
+			t.Fatalf("crontab after uninstall:\n%s", crontab)
+		}
+		if _, err := os.Stat(filepath.Join(sskDir, cseAnacrontab)); err == nil {
+			t.Fatal("anacrontab not removed")
+		}
+		if removed, err := uninstallCSECron(sskDir); err != nil || removed {
+			t.Fatalf("second uninstall: %v, %v", removed, err)
+		}
 	}
 }

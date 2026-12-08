@@ -5,9 +5,11 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,14 +22,20 @@ import (
 	"ssk/internal/services/cse"
 )
 
-// cseCronSchedule runs every hour, December 1st to 24th: cron does not catch
-// up on missed runs and a past box cannot be opened, so any hour the machine
-// is on must count. Once the box is open a run only loads three pages.
+// cseCronSchedule is the fallback where anacron is missing (macOS): every
+// hour, December 1st to 24th, since cron does not catch up on missed runs and
+// a past box cannot be opened. Once the box is open a run only loads three
+// pages.
 const cseCronSchedule = "0 * 1-24 12 *"
 
+// cseAnacrontab holds the daily job that anacron, started every hour from the
+// user crontab, runs once a day, the first hour the machine is on.
+const cseAnacrontab = "anacrontab"
+
 var (
-	cseInstallCron bool
-	cseResetCreds  bool
+	cseInstallCron   bool
+	cseUninstallCron bool
+	cseResetCreds    bool
 )
 
 var cseCmd = &cobra.Command{
@@ -47,6 +55,12 @@ session is kept in ~/.ssk/cse_cookies.json, so the code is only asked again
 when the session expires. Without a terminal (cron) the command then fails
 without contacting the site: run it once by hand to refresh the session.
 
+--install-cron runs the command once a day with anacron, from the user
+crontab, or every hour of December 1st to 24th with cron where anacron is
+missing (macOS). Without a terminal, the result is shown as a desktop
+notification, with the command to run again on failure. After December 24th
+the next run removes the automatic run.
+
 Examples:
   # Open today's box
   ssk cse advent
@@ -55,52 +69,109 @@ Examples:
   ssk cse advent --reset-credentials
 
   # Run it automatically every day of December (1st-24th)
-  ssk cse advent --install-cron`,
-	RunE: runCSEAdvent,
+  ssk cse advent --install-cron
+
+  # Remove the automatic run
+  ssk cse advent --uninstall-cron`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		notice, err := runCSEAdvent()
+		if cseInstallCron || cseUninstallCron || term.IsTerminal(int(os.Stdin.Fd())) {
+			return err
+		}
+		if err != nil {
+			notifyDesktop("CSE advent calendar: failed", cseFailureMessage(err), true)
+		} else if notice != "" {
+			notifyDesktop("CSE advent calendar", notice, false)
+		}
+		return err
+	},
 }
 
 func init() {
 	rootCmd.AddCommand(cseCmd)
 	cseCmd.AddCommand(cseAdventCmd)
 
-	cseAdventCmd.Flags().BoolVar(&cseInstallCron, "install-cron", false, "add a crontab entry running this command every hour, December 1st to 24th")
+	cseAdventCmd.Flags().BoolVar(&cseInstallCron, "install-cron", false, "run this command automatically every day, December 1st to 24th")
+	cseAdventCmd.Flags().BoolVar(&cseUninstallCron, "uninstall-cron", false, "remove the automatic run")
 	cseAdventCmd.Flags().BoolVarP(&cseResetCreds, "reset-credentials", "r", false, "enter the CSE login and password again")
 }
 
-func runCSEAdvent(cmd *cobra.Command, args []string) error {
+const (
+	adventOpen = iota // December 1st to 24th
+	adventSoon        // November: automatic run installed ahead of time
+	adventOver
+)
+
+func adventSeason(t time.Time) int {
+	switch {
+	case t.Month() == time.December && t.Day() <= 24:
+		return adventOpen
+	case t.Month() == time.November:
+		return adventSoon
+	}
+	return adventOver
+}
+
+// runCSEAdvent returns the notice worth a desktop notification, if any.
+func runCSEAdvent() (string, error) {
 	cfg, err := config.Load()
 	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
+		return "", fmt.Errorf("failed to load config: %w", err)
+	}
+	sskDir := cfg.ExternalProjectPath
+
+	if cseUninstallCron {
+		removed, uninstallErr := uninstallCSECron(sskDir)
+		if removed {
+			fmt.Println("✅ Automatic run removed.")
+		}
+		return "", uninstallErr
+	}
+	if !cseInstallCron {
+		switch adventSeason(time.Now()) {
+		case adventSoon:
+			fmt.Println("The advent calendar starts on December 1st.")
+			return "", nil
+		case adventOver:
+			removed, uninstallErr := uninstallCSECron(sskDir)
+			if uninstallErr != nil || !removed {
+				fmt.Println("No advent calendar box today.")
+				return "", uninstallErr
+			}
+			notice := "The advent calendar is over: automatic run removed."
+			fmt.Println("✅ " + notice)
+			return notice, nil
+		}
 	}
 
 	adventURL, err := ensureCSEAdventURL(cfg)
 	if err != nil {
-		return err
+		return "", err
 	}
 
 	if cseInstallCron {
 		// cron does not inherit the shell environment: keep the URL in .env.
 		if os.Getenv("CSE_ADVENT_URL") != "" {
 			if saveErr := config.SaveServiceURL("CSE_ADVENT_URL", adventURL); saveErr != nil {
-				return fmt.Errorf("failed to save CSE_ADVENT_URL for cron: %w", saveErr)
+				return "", fmt.Errorf("failed to save CSE_ADVENT_URL for cron: %w", saveErr)
 			}
 		}
-		if _, statErr := os.Stat(filepath.Join(cfg.ExternalProjectPath, cse.CookieFile)); statErr != nil {
+		if _, statErr := os.Stat(filepath.Join(sskDir, cse.CookieFile)); statErr != nil {
 			fmt.Println("⚠️ No CSE session yet: run 'ssk cse advent' by hand once, cron cannot enter the emailed code.")
 		}
-		return installCSECron(cfg.ExternalProjectPath)
+		return "", installCSECron(sskDir)
 	}
 
 	credsService, err := initCredentialsService()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if cseResetCreds {
-		_ = os.Remove(filepath.Join(cfg.ExternalProjectPath, cse.CookieFile)) // force a new login
+		_ = os.Remove(filepath.Join(sskDir, cse.CookieFile)) // force a new login
 	}
-	client, err := cse.NewClient(cfg.ExternalProjectPath, adventURL)
+	client, err := cse.NewClient(sskDir, adventURL)
 	if err != nil {
-		return err
+		return "", err
 	}
 	login := func() error {
 		// Fail before posting the password: without a terminal the emailed
@@ -142,10 +213,13 @@ func runCSEAdvent(cmd *cobra.Command, args []string) error {
 
 	outcome, err := client.OpenTodayCase(time.Now().Day(), login)
 	if err != nil {
-		return err
+		return "", err
 	}
 	fmt.Println("🎄 " + outcome)
-	return nil
+	if strings.HasPrefix(outcome, cse.NothingToOpen) {
+		return "", nil // opened earlier: already notified, or opened by hand
+	}
+	return outcome, nil
 }
 
 // chooseCSEEmail offers the address used last time, shown masked as the site
@@ -177,12 +251,126 @@ func promptCSE(prompt string) (string, error) {
 	return strings.TrimSpace(answer), err
 }
 
-func installCSECron(sskDir string) error {
+// cseCommand is the shell command running this ssk binary, with its config.
+func cseCommand() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
-		return fmt.Errorf("failed to locate ssk binary: %w", err)
+		return "", fmt.Errorf("failed to locate ssk binary: %w", err)
+	}
+	command := shellQuote(exe)
+	if cfgFile != "" {
+		command += " --config " + shellQuote(cfgFile)
+	}
+	return command, nil
+}
+
+func cseFailureMessage(err error) string {
+	command, cmdErr := cseCommand()
+	if cmdErr != nil {
+		command = "ssk"
+	}
+	return fmt.Sprintf("%v\n\nRun it again in a terminal:\n%s cse advent", err, command)
+}
+
+// notifyDesktop shows a desktop notification. Errors are ignored: the message
+// is also in the log the scheduled run writes to.
+func notifyDesktop(title, body string, critical bool) {
+	if runtime.GOOS == "darwin" {
+		script := "on run argv\ndisplay notification (item 2 of argv) with title (item 1 of argv)\nend run"
+		_ = exec.Command("osascript", "-e", script, title, body).Run()
+		return
+	}
+	urgency := "normal"
+	if critical {
+		urgency = "critical" // stays on screen until dismissed
+	}
+	notify := exec.Command("notify-send", "-a", "ssk", "-u", urgency, title, body)
+	if os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" { // unset under cron
+		notify.Env = append(os.Environ(), fmt.Sprintf("DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/%d/bus", os.Getuid()))
+	}
+	_ = notify.Run()
+}
+
+func installCSECron(sskDir string) error {
+	command, err := cseCommand()
+	if err != nil {
+		return err
+	}
+	current, err := readCrontab()
+	if err != nil {
+		return err
+	}
+	job := command + " cse advent >> " + shellQuote(filepath.Join(sskDir, "cse-advent.log")) + " 2>&1"
+
+	anacron, err := exec.LookPath("anacron")
+	if err != nil {
+		if strings.Contains(current, " cse advent") {
+			fmt.Println("✅ Cron entry already installed (crontab -l to check it).")
+			return nil
+		}
+		entry := cseCronSchedule + " " + strings.ReplaceAll(job, "%", `\%`)
+		if err := appendCrontab(current, entry); err != nil {
+			return err
+		}
+		fmt.Printf("✅ Cron entry installed (anacron not found):\n   %s\n", entry)
+		return nil
 	}
 
+	// Rewritten on each install, to follow a moved binary or config.
+	tab := filepath.Join(sskDir, cseAnacrontab)
+	spool := filepath.Join(sskDir, "anacron")
+	if err := os.MkdirAll(spool, 0o700); err != nil {
+		return fmt.Errorf("failed to create anacron spool: %w", err)
+	}
+	if err := os.WriteFile(tab, []byte("SHELL=/bin/sh\n1 5 cse-advent "+job+"\n"), 0o600); err != nil {
+		return fmt.Errorf("failed to write anacrontab: %w", err)
+	}
+	if strings.Contains(current, cronQuote(tab)) {
+		fmt.Printf("✅ Daily run already installed, %s updated.\n", tab)
+		return nil
+	}
+	entry := "@hourly " + cronQuote(anacron) + " -s -t " + cronQuote(tab) + " -S " + cronQuote(spool)
+	if err := appendCrontab(current, entry); err != nil {
+		return err
+	}
+	fmt.Printf("✅ Daily run installed with anacron (%s), started by the cron entry:\n   %s\n", tab, entry)
+	return nil
+}
+
+// uninstallCSECron removes the cron entry and the anacrontab, and reports
+// whether there was anything to remove.
+func uninstallCSECron(sskDir string) (bool, error) {
+	current, err := readCrontab()
+	if err != nil {
+		return false, err
+	}
+	tab := filepath.Join(sskDir, cseAnacrontab)
+	var kept strings.Builder
+	removed := false
+	for _, line := range strings.SplitAfter(current, "\n") {
+		if strings.Contains(line, " cse advent") || strings.Contains(line, cronQuote(tab)) {
+			removed = true
+			continue
+		}
+		kept.WriteString(line)
+	}
+	if removed {
+		if err := writeCrontab(kept.String()); err != nil {
+			return false, err
+		}
+	}
+	// The anacron spool stays: anacron writes the job timestamp there after
+	// the run that removes the job.
+	switch err := os.Remove(tab); {
+	case err == nil:
+		removed = true
+	case !errors.Is(err, fs.ErrNotExist):
+		return removed, fmt.Errorf("failed to remove anacrontab: %w", err)
+	}
+	return removed, nil
+}
+
+func readCrontab() (string, error) {
 	var stderr bytes.Buffer
 	list := exec.Command("crontab", "-l")
 	list.Stderr = &stderr
@@ -190,36 +378,32 @@ func installCSECron(sskDir string) error {
 	// "no crontab for <user>" is the only error that means "empty": any other
 	// one must stop us, or rewriting the crontab would wipe existing entries.
 	if err != nil && !strings.Contains(stderr.String(), "no crontab") {
-		return fmt.Errorf("failed to read crontab: %w: %s", err, stderr.String())
+		return "", fmt.Errorf("failed to read crontab: %w: %s", err, stderr.String())
 	}
+	return string(current), nil
+}
 
-	if strings.Contains(string(current), " cse advent") {
-		fmt.Println("✅ Cron entry already installed (crontab -l to check it).")
-		return nil
+func appendCrontab(current, entry string) error {
+	if current != "" && !strings.HasSuffix(current, "\n") {
+		current += "\n"
 	}
+	return writeCrontab(current + entry + "\n")
+}
 
-	command := cronQuote(exe)
-	if cfgFile != "" {
-		command += " --config " + cronQuote(cfgFile)
-	}
-	entry := fmt.Sprintf("%s %s cse advent >> %s 2>&1\n", cseCronSchedule, command, cronQuote(filepath.Join(sskDir, "cse-advent.log")))
-	content := string(current)
-	if content != "" && !strings.HasSuffix(content, "\n") {
-		content += "\n"
-	}
-
+func writeCrontab(content string) error {
 	install := exec.Command("crontab", "-")
-	install.Stdin = strings.NewReader(content + entry)
+	install.Stdin = strings.NewReader(content)
 	if out, err := install.CombinedOutput(); err != nil {
-		return fmt.Errorf("failed to install crontab: %w: %s", err, out)
+		return fmt.Errorf("failed to write crontab: %w: %s", err, out)
 	}
-
-	fmt.Printf("✅ Cron entry installed:\n   %s", entry)
 	return nil
 }
 
-// cronQuote single-quotes s for the shell cron runs, and escapes "%", which
-// cron would otherwise turn into a newline.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// cronQuote also escapes "%", which cron would otherwise turn into a newline.
 func cronQuote(s string) string {
-	return "'" + strings.ReplaceAll(strings.ReplaceAll(s, "'", `'\''`), "%", `\%`) + "'"
+	return strings.ReplaceAll(shellQuote(s), "%", `\%`)
 }
