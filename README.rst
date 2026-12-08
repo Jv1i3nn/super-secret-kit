@@ -659,12 +659,17 @@ Se connecter au site CSE (plateforme ProwebCE) et ouvrir la case du jour du cale
    # Saisir à nouveau login et mot de passe
    ssk cse advent --reset-credentials
 
-   # Installer une entrée crontab (toutes les heures, du 1er au 24 décembre)
+   # Lancer la commande automatiquement chaque jour, du 1er au 24 décembre
    ssk cse advent --install-cron
+
+   # Retirer le lancement automatique
+   ssk cse advent --uninstall-cron
 
 Login et mot de passe sont demandés au premier lancement puis stockés chiffrés (service ``cse``). Le site envoie un code par email à la connexion : la session est conservée dans ``~/.ssk/cse_cookies.json`` et le code n'est redemandé qu'à son expiration. La dernière adresse choisie pour recevoir le code est mémorisée (service ``cse-email``) et proposée par défaut.
 
-Depuis cron (sans terminal), une session expirée fait échouer la commande sans contacter le site, avec un message dans ``~/.ssk/cse-advent.log`` : relancer ``ssk cse advent`` à la main pour la rafraîchir. ``--install-cron`` enregistre le chemin du binaire qui l'exécute (et ``--config`` s'il est fourni) : lancez-le depuis le binaire installé. Une URL fournie seulement par la variable d'environnement ``CSE_ADVENT_URL`` est copiée dans ``~/.ssk/.env``, que cron sait lire. En cas de changement du site, les pages reçues sont enregistrées dans ``~/.ssk/cse-debug/``.
+``--install-cron`` utilise anacron s'il est installé (Linux) : la crontab lance ``anacron`` toutes les heures, qui exécute la tâche de ``~/.ssk/anacrontab`` une seule fois par jour, dans l'heure qui suit l'allumage du PC (horodatage dans ``~/.ssk/anacron/``, ``anacron -f -t ~/.ssk/anacrontab -S ~/.ssk/anacron`` pour forcer). Sans anacron (macOS), une entrée cron lance la commande toutes les heures du 1er au 24 décembre. En novembre la commande ne fait rien ; après le 24 décembre, sa prochaine exécution retire le lancement automatique, à réinstaller l'année suivante.
+
+Lancée sans terminal, la commande affiche le résultat dans une notification (``notify-send`` sous Linux, ``osascript`` sous macOS) : case ouverte, ou erreur avec la commande à relancer. Une session expirée fait échouer la commande sans contacter le site : relancer ``ssk cse advent`` à la main pour la rafraîchir. Les messages sont aussi dans ``~/.ssk/cse-advent.log``. ``--install-cron`` enregistre le chemin du binaire qui l'exécute (et ``--config`` s'il est fourni) : lancez-le depuis le binaire installé. Une URL fournie seulement par la variable d'environnement ``CSE_ADVENT_URL`` est copiée dans ``~/.ssk/.env``, que cron sait lire. En cas de changement du site, les pages reçues sont enregistrées dans ``~/.ssk/cse-debug/``.
 
 ``commands``
 ~~~~~~~~~~~~

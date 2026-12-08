@@ -22,7 +22,10 @@ import (
 const (
 	loginPath  = "/com/login?clear="
 	CookieFile = "cse_cookies.json" // session kept between runs, in the client dir
-	debugDir   = "cse-debug"
+	// NothingToOpen starts the outcome of OpenTodayCase when the box was
+	// already open.
+	NothingToOpen = "Nothing to open"
+	debugDir      = "cse-debug"
 )
 
 var (
@@ -404,12 +407,10 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 		return "", fmt.Errorf("failed to load advent calendar: %w", err)
 	}
 	state, classes := boxState(calendar, day)
-	switch {
-	case state == boxOpened:
-		return fmt.Sprintf("Nothing to open: box %d is already open (%s).", day, classes), nil
-	case state == boxMissing && day > 24 && strings.Contains(calendar, "day-number"):
-		return fmt.Sprintf("Nothing to open: no box %d in the calendar.", day), nil
-	case state == boxMissing:
+	switch state {
+	case boxOpened:
+		return fmt.Sprintf("%s: box %d is already open (%s).", NothingToOpen, day, classes), nil
+	case boxMissing:
 		return "", fmt.Errorf("box %d not recognized in the advent calendar (page saved to %s)", day, c.dump("calendar", calendar))
 	}
 
