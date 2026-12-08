@@ -37,6 +37,7 @@ var (
 	linkRe   = regexp.MustCompile(`(?i)(?:href|src)="([^"]*(?:wonder|advent)[^"]*)"`)
 	boardRe  = regexp.MustCompile(`/advent-calendar/(\d+)`)
 	tokenRe  = regexp.MustCompile(`jwtUserToken\s*=\s*"([^"]+)"`)
+	bearerRe = regexp.MustCompile(`bearer=[^&\s"']+`)
 	assetRe  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(\?|$)`)
 	// email choices of the MFA page: <input type="radio" ... value="P" /> jo***oe@example.com
 	emailChoiceRe = regexp.MustCompile(`(?is)<input\b[^>]*type="radio"[^>]*value="([^"]*)"[^>]*>\s*([^<\s]+@[^<\s]+)`)
@@ -228,13 +229,39 @@ func (j *recordingJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 		if stored.MaxAge > 0 {
 			stored.Expires, stored.MaxAge = time.Now().Add(time.Duration(stored.MaxAge)*time.Second), 0
 		}
-		key := u.Host + "|" + stored.Domain + "|" + stored.Path + "|" + stored.Name
+		key := cookieKey(u, &stored)
 		if stored.MaxAge < 0 || (!stored.Expires.IsZero() && stored.Expires.Before(time.Now())) {
 			delete(j.cookies, key)
 			continue
 		}
 		j.cookies[key] = storedCookie{Origin: origin.String(), Cookie: &stored}
 	}
+}
+
+// cookieKey identifies a cookie as cookiejar.Jar does: one set by a host and
+// replaced or deleted by another, through their parent domain, is one entry.
+func cookieKey(u *url.URL, ck *http.Cookie) string {
+	domain := strings.ToLower(strings.TrimPrefix(ck.Domain, "."))
+	if domain == "" {
+		domain = strings.ToLower(u.Hostname())
+	}
+	path := ck.Path
+	if path == "" || path[0] != '/' { // default path, RFC 6265 5.1.4
+		path = "/"
+		if i := strings.LastIndex(u.Path, "/"); i > 0 {
+			path = u.Path[:i]
+		}
+	}
+	return domain + ";" + path + ";" + ck.Name
+}
+
+// redactBearer hides the bearer token an error may quote, from a link or a
+// redirect, before it reaches the cron log or a notification.
+func redactBearer(err error) error {
+	if err == nil || !strings.Contains(err.Error(), "bearer=") {
+		return err
+	}
+	return errors.New(bearerRe.ReplaceAllString(err.Error(), "bearer=REDACTED"))
 }
 
 // Client keeps the CSE session cookies between runs so the emailed
@@ -324,11 +351,7 @@ func (c *Client) do(req *http.Request) (string, *url.URL, error) {
 	req.Header.Set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64)")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
-			urlErr.URL = stripQuery(urlErr.URL) // may carry the bearer token
-		}
-		return "", nil, err
+		return "", nil, redactBearer(err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
@@ -484,7 +507,7 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 	}
 	gameURL, err := u.Parse(link)
 	if err != nil {
-		return "", fmt.Errorf("invalid advent calendar link %q: %w", stripQuery(link), err)
+		return "", fmt.Errorf("invalid advent calendar link %q: %w", stripQuery(link), redactBearer(err))
 	}
 	game, gu, err := c.get(gameURL.String())
 	if err != nil {

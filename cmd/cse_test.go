@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"ssk/internal/config"
 )
 
 func TestCronQuote(t *testing.T) {
@@ -14,6 +16,17 @@ func TestCronQuote(t *testing.T) {
 	want := `'/home/John Doe/it'\''s 100\%/ssk'`
 	if got != want {
 		t.Fatalf("cronQuote = %s, want %s", got, want)
+	}
+}
+
+func TestCSEAdventURLHTTPS(t *testing.T) {
+	cfg := &config.Config{CSEAdventURL: "http://cse.example.com/com/page/1"}
+	if _, err := ensureCSEAdventURL(cfg); err == nil {
+		t.Fatal("http:// CSE URL accepted")
+	}
+	cfg.CSEAdventURL = "https://cse.example.com/com/page/1"
+	if got, err := ensureCSEAdventURL(cfg); err != nil || got != cfg.CSEAdventURL {
+		t.Fatalf("https URL: %q, %v", got, err)
 	}
 }
 
