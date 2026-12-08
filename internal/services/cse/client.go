@@ -37,7 +37,7 @@ var (
 	linkRe   = regexp.MustCompile(`(?i)(?:href|src)="([^"]*(?:wonder|advent)[^"]*)"`)
 	boardRe  = regexp.MustCompile(`/advent-calendar/(\d+)`)
 	tokenRe  = regexp.MustCompile(`jwtUserToken\s*=\s*"([^"]+)"`)
-	bearerRe = regexp.MustCompile(`bearer=[^&\s"']+`)
+	bearerRe = regexp.MustCompile(`(?i)(bearer(?:=|%3D))[A-Za-z0-9._~+/-]+`)
 	assetRe  = regexp.MustCompile(`(?i)\.(png|jpe?g|gif|svg|webp|ico|css|js|woff2?)(\?|$)`)
 	// email choices of the MFA page: <input type="radio" ... value="P" /> jo***oe@example.com
 	emailChoiceRe = regexp.MustCompile(`(?is)<input\b[^>]*type="radio"[^>]*value="([^"]*)"[^>]*>\s*([^<\s]+@[^<\s]+)`)
@@ -255,13 +255,22 @@ func cookieKey(u *url.URL, ck *http.Cookie) string {
 	return domain + ";" + path + ";" + ck.Name
 }
 
-// redactBearer hides the bearer token an error may quote, from a link or a
-// redirect, before it reaches the cron log or a notification.
+// redactBearer hides the bearer token an error may quote before it reaches the
+// cron log or a notification: the query of the failed URL goes, whatever its
+// parameters, and a bearer left in the message (an unreadable redirect is
+// quoted there), even URL-encoded, is masked.
 func redactBearer(err error) error {
-	if err == nil || !strings.Contains(err.Error(), "bearer=") {
+	if err == nil {
+		return nil
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		urlErr.URL = stripQuery(urlErr.URL)
+	}
+	if !bearerRe.MatchString(err.Error()) {
 		return err
 	}
-	return errors.New(bearerRe.ReplaceAllString(err.Error(), "bearer=REDACTED"))
+	return errors.New(bearerRe.ReplaceAllString(err.Error(), "${1}REDACTED"))
 }
 
 // Client keeps the CSE session cookies between runs so the emailed
@@ -507,7 +516,7 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 	}
 	gameURL, err := u.Parse(link)
 	if err != nil {
-		return "", fmt.Errorf("invalid advent calendar link %q: %w", stripQuery(link), redactBearer(err))
+		return "", fmt.Errorf("invalid advent calendar link: %w", redactBearer(err))
 	}
 	game, gu, err := c.get(gameURL.String())
 	if err != nil {

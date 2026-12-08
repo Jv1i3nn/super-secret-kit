@@ -24,9 +24,11 @@ func TestCSEAdventURLHTTPS(t *testing.T) {
 	if _, err := ensureCSEAdventURL(cfg); err == nil {
 		t.Fatal("http:// CSE URL accepted")
 	}
-	cfg.CSEAdventURL = "https://cse.example.com/com/page/1"
-	if got, err := ensureCSEAdventURL(cfg); err != nil || got != cfg.CSEAdventURL {
-		t.Fatalf("https URL: %q, %v", got, err)
+	for _, pageURL := range []string{"https://cse.example.com/com/page/1", "HTTPS://cse.example.com/com/page/1"} {
+		cfg.CSEAdventURL = pageURL
+		if got, err := ensureCSEAdventURL(cfg); err != nil || got != pageURL {
+			t.Fatalf("https URL %s: %q, %v", pageURL, got, err)
+		}
 	}
 }
 
