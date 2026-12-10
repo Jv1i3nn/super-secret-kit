@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,8 +116,13 @@ func TestCSECronInstallUninstall(t *testing.T) {
 			t.Fatalf("cron entry %q, anacrontab error %v", lines[2], tabErr)
 		}
 
+		marker := filepath.Join(sskDir, cseSigninFailed)
+		_ = os.WriteFile(marker, nil, 0o600)
 		if removed, err := uninstallCSECron(sskDir); err != nil || !removed {
 			t.Fatalf("uninstall: %v, %v", removed, err)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("sign-in marker not removed")
 		}
 		crontab, _ = os.ReadFile(file)
 		if string(crontab) != other {
@@ -137,22 +143,30 @@ func TestCSECronInstallUninstall(t *testing.T) {
 func TestUnattendedLogin(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), cseSigninFailed)
 	calls := 0
-	fail := func(err error) func() error { return func() error { calls++; return err } }
+	login := func(err error) func() error { return func() error { calls++; return err } }
+	run := func(err error) error { // as runCSEAdvent does without a terminal
+		err = unattendedLogin(marker, login(err))
+		settleSigninMarker(marker, err)
+		return err
+	}
 
-	if err := unattendedLogin(marker, fail(errors.New("network down"))); err == nil {
+	if err := run(&url.Error{Op: "Get", URL: "https://cse.example.com", Err: errors.New("down")}); err == nil {
 		t.Fatal("login error dropped")
 	}
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("a network error must not block the next runs")
 	}
-	for _, cause := range []error{errCSENeedsCode, fmt.Errorf("%w: reset", cse.ErrLoginRejected)} {
-		_ = os.Remove(marker)
+	for _, cause := range []error{errCSENeedsCode, fmt.Errorf("%w: reset", cse.ErrLoginRejected), errors.New("still not signed in after login")} {
 		calls = 0
-		if err := unattendedLogin(marker, fail(cause)); !errors.Is(err, cause) {
+		if err := run(cause); !errors.Is(err, cause) {
 			t.Fatalf("error: %v", err)
 		}
-		if err := unattendedLogin(marker, fail(nil)); err == nil || calls != 1 {
+		if err := run(nil); err == nil || calls != 1 {
 			t.Fatalf("signed in again after %v: err=%v calls=%d", cause, err, calls)
+		}
+		settleSigninMarker(marker, nil) // a successful run by hand
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("marker kept after a successful run")
 		}
 	}
 }
