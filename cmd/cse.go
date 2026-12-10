@@ -52,16 +52,18 @@ var cseCmd = &cobra.Command{
 }
 
 var cseAdventCmd = &cobra.Command{
-	Use:   "advent",
-	Short: "Open today's box of the CSE advent calendar",
+	Use:          "advent",
+	Short:        "Open today's box of the CSE advent calendar",
+	SilenceUsage: true,
 	Long: `Sign in to the CSE website and open today's box of the advent calendar.
 
 The URL of the CSE page linking to the calendar is asked on first use and
 saved as CSE_ADVENT_URL in ~/.ssk/.env. Login and password are stored
 encrypted (service "cse") on first run. The CSE emails a code at login: the
 session is kept in ~/.ssk/cse_cookies.json, so the code is only asked again
-when the session expires. Without a terminal (cron) the command then fails
-without contacting the site: run it once by hand to refresh the session.
+when the site's device cookie expires. Without a terminal (cron) the command
+signs in again with the stored credentials, and fails if the site asks for a
+code: run it once by hand to enter it.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -180,10 +182,15 @@ func runCSEAdvent() (string, error) {
 		return "", err
 	}
 	login := func() error {
-		// Fail before posting the password: without a terminal the emailed
-		// code cannot be entered, and hourly cron logins would pile up.
-		if !term.IsTerminal(int(os.Stdin.Fd())) {
-			return errors.New("the CSE session expired and an email code is required: run 'ssk cse advent' by hand once")
+		// The PHP session dies overnight, but the device cookie kept from the
+		// last code usually spares the code: without a terminal, sign in with
+		// the stored credentials and fail only if the site asks for a code.
+		interactive := term.IsTerminal(int(os.Stdin.Fd()))
+		needCode := errors.New("the CSE asks for an email code: run 'ssk cse advent' by hand once")
+		if !interactive {
+			if _, getErr := credsService.Get(models.ServiceCSE); getErr != nil {
+				return errors.New("no stored CSE credentials: run 'ssk cse advent' by hand once")
+			}
 		}
 		creds, credsErr := getOrPromptCredentials(credsService, CredentialOptions{
 			Service:        models.ServiceCSE,
@@ -198,11 +205,19 @@ func runCSEAdvent() (string, error) {
 
 		var email string
 		chooseEmail := func(masked []string) (string, error) {
+			if !interactive {
+				return "", needCode // before the site emails a code
+			}
 			chosen, chooseErr := chooseCSEEmail(credsService, masked)
 			email = chosen
 			return chosen, chooseErr
 		}
-		askCode := func() (string, error) { return promptCSE("Code received by email:") }
+		askCode := func() (string, error) {
+			if !interactive {
+				return "", needCode
+			}
+			return promptCSE("Code received by email:")
+		}
 		if loginErr := client.Login(creds.Username, creds.Password, chooseEmail, askCode); loginErr != nil {
 			if errors.Is(loginErr, cse.ErrLoginRejected) {
 				return fmt.Errorf("%w: run 'ssk cse advent --reset-credentials' to enter them again", loginErr)
