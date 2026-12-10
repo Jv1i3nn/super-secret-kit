@@ -171,4 +171,24 @@ func TestUnattendedLogin(t *testing.T) {
 			t.Fatalf("signed in again after %v: err=%v calls=%d", cause, err, calls)
 		}
 	}
+
+	// A run that succeeds during a failing attempt removes the marker: the
+	// attempt puts it back.
+	_ = os.Remove(marker)
+	concurrent := func() error { _ = os.Remove(marker); return errCSENeedsCode }
+	if err := unattendedLogin(marker, concurrent); !errors.Is(err, errCSENeedsCode) {
+		t.Fatalf("error: %v", err)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal("marker not written back after a failed attempt")
+	}
+}
+
+func TestCSEOrigin(t *testing.T) {
+	if got := cseOrigin("https://CSE.Example.com/com/page/1?x=1"); got != "https://cse.example.com" {
+		t.Fatalf("origin: %q", got)
+	}
+	if cseOrigin("https://cse.example.com:8443/") == cseOrigin("https://cse.example.com/") {
+		t.Fatal("port ignored")
+	}
 }

@@ -10,6 +10,7 @@ const (
 	ServiceJiraTempo  = "jira_tempo"
 	ServiceCSE        = "cse"
 	ServiceCSEEmail   = "cse-email"
+	ServiceCSEOrigin  = "cse-origin" // site the cse credentials last signed in to
 )
 
 // Credentials represents encrypted user credentials for external services
