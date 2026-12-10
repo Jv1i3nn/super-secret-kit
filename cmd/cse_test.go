@@ -143,7 +143,15 @@ func TestCSECronInstallUninstall(t *testing.T) {
 func TestUnattendedLogin(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), cseSigninFailed)
 	calls := 0
-	login := func(err error) func() error { return func() error { calls++; return err } }
+	login := func(err error) func() error {
+		return func() error {
+			if _, statErr := os.Stat(marker); statErr != nil {
+				t.Fatal("password posted before the marker was written")
+			}
+			calls++
+			return err
+		}
+	}
 
 	if err := unattendedLogin(marker, login(nil)); err != nil || calls != 1 {
 		t.Fatalf("first sign-in: err=%v calls=%d", err, calls)
