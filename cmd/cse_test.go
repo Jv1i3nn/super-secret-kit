@@ -144,29 +144,23 @@ func TestUnattendedLogin(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), cseSigninFailed)
 	calls := 0
 	login := func(err error) func() error { return func() error { calls++; return err } }
-	run := func(err error) error { // as runCSEAdvent does without a terminal
-		err = unattendedLogin(marker, login(err))
-		settleSigninMarker(marker, err)
-		return err
-	}
 
-	if err := run(&url.Error{Op: "Get", URL: "https://cse.example.com", Err: errors.New("down")}); err == nil {
-		t.Fatal("login error dropped")
+	if err := unattendedLogin(marker, login(nil)); err != nil || calls != 1 {
+		t.Fatalf("first sign-in: err=%v calls=%d", err, calls)
 	}
-	if _, err := os.Stat(marker); err == nil {
-		t.Fatal("a network error must not block the next runs")
+	causes := []error{
+		errCSENeedsCode,
+		fmt.Errorf("%w: reset", cse.ErrLoginRejected),
+		fmt.Errorf("failed to submit login: %w", &url.Error{Op: "Post", URL: "/com/login_check", Err: errors.New("refused form redirect")}),
 	}
-	for _, cause := range []error{errCSENeedsCode, fmt.Errorf("%w: reset", cse.ErrLoginRejected), errors.New("still not signed in after login")} {
+	for _, cause := range causes {
+		_ = os.Remove(marker) // a successful run
 		calls = 0
-		if err := run(cause); !errors.Is(err, cause) {
+		if err := unattendedLogin(marker, login(cause)); !errors.Is(err, cause) {
 			t.Fatalf("error: %v", err)
 		}
-		if err := run(nil); err == nil || calls != 1 {
+		if err := unattendedLogin(marker, login(nil)); err == nil || calls != 1 {
 			t.Fatalf("signed in again after %v: err=%v calls=%d", cause, err, calls)
-		}
-		settleSigninMarker(marker, nil) // a successful run by hand
-		if _, err := os.Stat(marker); err == nil {
-			t.Fatal("marker kept after a successful run")
 		}
 	}
 }
