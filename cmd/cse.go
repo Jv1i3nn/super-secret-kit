@@ -68,8 +68,9 @@ encrypted (service "cse") on first run. The CSE emails a code at login: the
 session is kept in ~/.ssk/cse_cookies.json, so the code is only asked again
 when the site's device cookie expires. Without a terminal (cron) the command
 signs in again with the stored credentials, and fails if the site asks for a
-code or does not sign in: automatic runs then stop signing in until a run
-succeeds, by hand (marker ~/.ssk/cse-advent.signin-failed).
+code. If a run that signed in fails, at sign-in or later, automatic runs stop
+signing in until a run succeeds, usually by hand while the session is valid
+(marker ~/.ssk/cse-advent.signin-failed).
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
