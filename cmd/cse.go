@@ -36,6 +36,11 @@ const cseAnacrontab = "cse-advent.anacrontab"
 // replaced or removed.
 const cseCronMarker = "# ssk:cse-advent"
 
+// cseSigninFailed marks an automatic sign-in that needs a run by hand.
+const cseSigninFailed = "cse-advent.signin-failed"
+
+var errCSENeedsCode = errors.New("the CSE asks for an email code: run 'ssk cse advent' by hand once")
+
 // anacronPaths are tried when anacron is not on PATH: it lives in sbin, which
 // some distributions leave out of the PATH of users.
 var anacronPaths = []string{"/usr/sbin/anacron", "/usr/local/sbin/anacron"}
@@ -63,7 +68,8 @@ encrypted (service "cse") on first run. The CSE emails a code at login: the
 session is kept in ~/.ssk/cse_cookies.json, so the code is only asked again
 when the site's device cookie expires. Without a terminal (cron) the command
 signs in again with the stored credentials, and fails if the site asks for a
-code: run it once by hand to enter it.
+code or rejects the password: automatic runs then stop signing in until it is
+run once by hand (marker ~/.ssk/cse-advent.signin-failed).
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -181,15 +187,15 @@ func runCSEAdvent() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	interactive := term.IsTerminal(int(os.Stdin.Fd()))
+	failedMarker := filepath.Join(sskDir, cseSigninFailed)
 	login := func() error {
 		// The PHP session dies overnight, but the device cookie kept from the
 		// last code usually spares the code: without a terminal, sign in with
 		// the stored credentials and fail only if the site asks for a code.
-		interactive := term.IsTerminal(int(os.Stdin.Fd()))
-		needCode := errors.New("the CSE asks for an email code: run 'ssk cse advent' by hand once")
 		if !interactive {
 			if _, getErr := credsService.Get(models.ServiceCSE); getErr != nil {
-				return errors.New("no stored CSE credentials: run 'ssk cse advent' by hand once")
+				return fmt.Errorf("no stored CSE credentials (%v): run 'ssk cse advent' by hand once", getErr)
 			}
 		}
 		creds, credsErr := getOrPromptCredentials(credsService, CredentialOptions{
@@ -206,7 +212,7 @@ func runCSEAdvent() (string, error) {
 		var email string
 		chooseEmail := func(masked []string) (string, error) {
 			if !interactive {
-				return "", needCode // before the site emails a code
+				return "", errCSENeedsCode // before the site emails a code
 			}
 			chosen, chooseErr := chooseCSEEmail(credsService, masked)
 			email = chosen
@@ -214,7 +220,7 @@ func runCSEAdvent() (string, error) {
 		}
 		askCode := func() (string, error) {
 			if !interactive {
-				return "", needCode
+				return "", errCSENeedsCode
 			}
 			return promptCSE("Code received by email:")
 		}
@@ -229,10 +235,15 @@ func runCSEAdvent() (string, error) {
 				fmt.Printf("⚠️ Could not remember the email address: %v\n", saveErr)
 			}
 		}
+		_ = os.Remove(failedMarker)
 		return nil
 	}
+	signIn := login
+	if !interactive {
+		signIn = func() error { return unattendedLogin(failedMarker, login) }
+	}
 
-	outcome, err := client.OpenTodayCase(time.Now().Day(), login)
+	outcome, err := client.OpenTodayCase(time.Now().Day(), signIn)
 	if err != nil {
 		return "", err
 	}
@@ -241,6 +252,21 @@ func runCSEAdvent() (string, error) {
 		return "", nil // opened earlier: already notified, or opened by hand
 	}
 	return outcome, nil
+}
+
+// unattendedLogin stops automatic runs from signing in again after one was
+// asked for a code or had its password rejected: the hourly cron fallback
+// would otherwise post the password, or get a code emailed, every hour. A
+// sign-in by hand removes the marker.
+func unattendedLogin(marker string, login func() error) error {
+	if _, err := os.Stat(marker); err == nil {
+		return errors.New("an earlier automatic sign-in to the CSE failed: run 'ssk cse advent' by hand once")
+	}
+	err := login()
+	if errors.Is(err, errCSENeedsCode) || errors.Is(err, cse.ErrLoginRejected) {
+		_ = os.WriteFile(marker, nil, 0o600)
+	}
+	return err
 }
 
 // chooseCSEEmail offers the address used last time, shown masked as the site

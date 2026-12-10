@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"ssk/internal/config"
+	"ssk/internal/services/cse"
 )
 
 func TestCronQuote(t *testing.T) {
@@ -128,6 +130,29 @@ func TestCSECronInstallUninstall(t *testing.T) {
 		}
 		if removed, err := uninstallCSECron(sskDir); err != nil || removed {
 			t.Fatalf("second uninstall: %v, %v", removed, err)
+		}
+	}
+}
+
+func TestUnattendedLogin(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), cseSigninFailed)
+	calls := 0
+	fail := func(err error) func() error { return func() error { calls++; return err } }
+
+	if err := unattendedLogin(marker, fail(errors.New("network down"))); err == nil {
+		t.Fatal("login error dropped")
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("a network error must not block the next runs")
+	}
+	for _, cause := range []error{errCSENeedsCode, fmt.Errorf("%w: reset", cse.ErrLoginRejected)} {
+		_ = os.Remove(marker)
+		calls = 0
+		if err := unattendedLogin(marker, fail(cause)); !errors.Is(err, cause) {
+			t.Fatalf("error: %v", err)
+		}
+		if err := unattendedLogin(marker, fail(nil)); err == nil || calls != 1 {
+			t.Fatalf("signed in again after %v: err=%v calls=%d", cause, err, calls)
 		}
 	}
 }

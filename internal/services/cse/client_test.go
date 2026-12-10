@@ -3,6 +3,7 @@ package cse
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -264,5 +265,27 @@ func TestRedirectReferer(t *testing.T) {
 	}
 	if referer != srv.URL+"/game" {
 		t.Fatalf("Referer after redirect: %q", referer)
+	}
+}
+
+func TestLoginStopsBeforeEmailingCode(t *testing.T) {
+	var emailPosted bool
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/com/login":
+			fmt.Fprint(w, `<form name="com-login" method="post" action="/com/login_check"></form>`)
+		case r.Method == http.MethodPost && r.URL.Path == "/com/login_check":
+			fmt.Fprint(w, `<form name="od_mfa_confirm_email" method="post" action="/com/od-mfa/email"><div class="radio"><label for="c0"><input type="radio" id="c0" name="od_mfa_confirm_email[chooseEmail]" value="P" /> jo***oe@example.org</label></div></form>`)
+		case r.URL.Path == "/com/od-mfa/email":
+			emailPosted = true
+		}
+	}))
+	defer srv.Close()
+
+	stop := errors.New("no terminal")
+	askCode := func() (string, error) { t.Fatal("code asked"); return "", nil }
+	err := tlsClient(t, srv, t.TempDir()).Login("john.doe", "secret", func([]string) (string, error) { return "", stop }, askCode)
+	if !errors.Is(err, stop) || emailPosted {
+		t.Fatalf("err=%v emailPosted=%v", err, emailPosted)
 	}
 }
