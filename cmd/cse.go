@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -244,10 +243,10 @@ func runCSEAdvent() (string, error) {
 	}
 
 	outcome, err := client.OpenTodayCase(time.Now().Day(), signIn)
-	settleSigninMarker(failedMarker, err)
 	if err != nil {
 		return "", err
 	}
+	_ = os.Remove(failedMarker) // only a successful run lets cron sign in again
 	fmt.Println("🎄 " + outcome)
 	if strings.HasPrefix(outcome, cse.NothingToOpen) {
 		return "", nil // opened earlier: already notified, or opened by hand
@@ -257,25 +256,17 @@ func runCSEAdvent() (string, error) {
 
 // unattendedLogin lets automatic runs sign in once until a run succeeds: a
 // code request, a rejected password or an unknown page after the password
-// would otherwise repeat every hour with the cron fallback. The marker is
-// removed by a successful run, or when the site could not be reached.
+// would otherwise repeat every hour with the cron fallback. Any failure keeps
+// the marker, even a network one: an error does not tell whether the password
+// was posted. Only a successful run removes it.
 func unattendedLogin(marker string, login func() error) error {
 	if _, err := os.Stat(marker); err == nil {
-		return errors.New("an earlier automatic sign-in to the CSE failed: run 'ssk cse advent' by hand once")
+		return errors.New("automatic CSE sign-ins are paused after an earlier failure: run 'ssk cse advent' by hand once")
 	}
 	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		return err
 	}
 	return login()
-}
-
-// settleSigninMarker removes the unattendedLogin marker once a run succeeds,
-// or when it failed before reaching the site.
-func settleSigninMarker(marker string, err error) {
-	var netErr *url.Error
-	if err == nil || errors.As(err, &netErr) {
-		_ = os.Remove(marker)
-	}
 }
 
 // chooseCSEEmail offers the address used last time, shown masked as the site
