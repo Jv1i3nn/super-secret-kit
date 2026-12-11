@@ -73,7 +73,8 @@ code. If a run that signed in fails, at sign-in or later, automatic runs stop
 signing in until a run succeeds, usually by hand while the session is valid
 (marker ~/.ssk/cse-advent.signin-failed). The credentials are bound to the
 site they signed in to (service "cse-origin"): after a URL change, automatic
-runs refuse to sign in and a run by hand asks for them again.
+runs refuse to sign in and a run by hand asks for them again. Before the site
+is recorded, a session saved from it is enough.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -200,7 +201,9 @@ func runCSEAdvent() (string, error) {
 	// them to another one without asking.
 	origin := cseOrigin(adventURL)
 	saved, originErr := credsService.Get(models.ServiceCSEOrigin)
-	sameSite := originErr == nil && saved.Username == origin
+	confirmed := originErr == nil && saved.Username == origin
+	// Before cse-origin existed: a session saved from this site confirms it.
+	sameSite := confirmed || (originErr != nil && cse.SignedInBefore(sskDir, origin))
 	login := func() error {
 		// The PHP session dies overnight, but the device cookie kept from the
 		// last code usually spares the code: without a terminal, sign in with
@@ -271,7 +274,7 @@ func runCSEAdvent() (string, error) {
 		return "", err
 	}
 	_ = os.Remove(failedMarker) // only a successful run lets cron sign in again
-	if !sameSite {
+	if !confirmed {
 		// Signed in to this site, now or with cookies only it could set.
 		if saveErr := credsService.Update(models.ServiceCSEOrigin, origin, nil); saveErr != nil {
 			fmt.Printf("⚠️ Could not remember the CSE site: %v\n", saveErr)
