@@ -206,7 +206,7 @@ func TestLockCSERun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, lockErr := lockCSERun(path); lockErr == nil {
+	if _, lockErr := lockCSERun(path); lockErr == nil || !strings.Contains(lockErr.Error(), "in progress") {
 		t.Fatal("two automatic runs at once")
 	}
 	unlock()
