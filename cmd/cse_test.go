@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"ssk/internal/config"
+	"ssk/internal/models"
+	"ssk/internal/services"
 	"ssk/internal/services/cse"
 )
 
@@ -152,35 +154,92 @@ func TestUnattendedLogin(t *testing.T) {
 			return err
 		}
 	}
+	// One automatic run: sign in, then settle the marker with the run result.
+	run := func(loginErr, runErr error) error {
+		err := unattendedLogin(marker, login(loginErr))
+		if err == nil {
+			err = runErr
+		}
+		settleCSEMarker(marker, true, err)
+		return err
+	}
 
-	if err := unattendedLogin(marker, login(nil)); err != nil || calls != 1 {
+	if err := run(nil, nil); err != nil || calls != 1 {
 		t.Fatalf("first sign-in: err=%v calls=%d", err, calls)
 	}
-	causes := []error{
-		errCSENeedsCode,
-		fmt.Errorf("%w: reset", cse.ErrLoginRejected),
-		fmt.Errorf("failed to submit login: %w", &url.Error{Op: "Post", URL: "/com/login_check", Err: errors.New("refused form redirect")}),
+	failures := []struct{ login, run error }{
+		{errCSENeedsCode, nil},
+		{fmt.Errorf("%w: reset", cse.ErrLoginRejected), nil},
+		{fmt.Errorf("failed to submit login: %w", &url.Error{Op: "Post", URL: "/com/login_check", Err: errors.New("refused form redirect")}), nil},
+		{nil, errors.New("box 11 not recognized")}, // after a sign-in that worked
 	}
-	for _, cause := range causes {
-		_ = os.Remove(marker) // a successful run
+	for _, f := range failures {
+		settleCSEMarker(marker, false, nil) // a successful run
 		calls = 0
-		if err := unattendedLogin(marker, login(cause)); !errors.Is(err, cause) {
-			t.Fatalf("error: %v", err)
+		if err := run(f.login, f.run); err == nil {
+			t.Fatalf("%v/%v: error dropped", f.login, f.run)
 		}
-		if err := unattendedLogin(marker, login(nil)); err == nil || calls != 1 {
-			t.Fatalf("signed in again after %v: err=%v calls=%d", cause, err, calls)
+		if err := run(nil, nil); err == nil || calls != 1 {
+			t.Fatalf("signed in again after %v/%v: err=%v calls=%d", f.login, f.run, err, calls)
 		}
 	}
 
-	// A run that succeeds during a failing attempt removes the marker: the
-	// attempt puts it back.
-	_ = os.Remove(marker)
-	concurrent := func() error { _ = os.Remove(marker); return errCSENeedsCode }
-	if err := unattendedLogin(marker, concurrent); !errors.Is(err, errCSENeedsCode) {
-		t.Fatalf("error: %v", err)
-	}
-	if _, err := os.Stat(marker); err != nil {
+	// A run by hand that succeeds during a failing attempt removes the
+	// marker: the attempt writes it back.
+	settleCSEMarker(marker, false, nil)
+	concurrent := func() error { settleCSEMarker(marker, false, nil); return errCSENeedsCode }
+	err := unattendedLogin(marker, concurrent)
+	settleCSEMarker(marker, true, err)
+	if _, statErr := os.Stat(marker); statErr != nil {
 		t.Fatal("marker not written back after a failed attempt")
+	}
+	// A run that did not try to sign in leaves the marker alone.
+	settleCSEMarker(marker, false, errors.New("network down"))
+	if _, statErr := os.Stat(marker); statErr != nil {
+		t.Fatal("marker removed by a failed run that did not sign in")
+	}
+}
+
+func TestLockCSERun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), cseRunLock)
+	unlock, err := lockCSERun(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, lockErr := lockCSERun(path); lockErr == nil {
+		t.Fatal("two automatic runs at once")
+	}
+	unlock()
+	unlock, err = lockCSERun(path)
+	if err != nil {
+		t.Fatalf("lock not released: %v", err)
+	}
+	unlock()
+}
+
+func TestCSECredentialUse(t *testing.T) {
+	const a, b = "https://a.example.com", "https://b.example.com"
+	tests := []struct {
+		name                       string
+		interactive, reset, stored bool
+		boundTo                    string
+		want                       int
+	}{
+		{"cron, same site", false, false, true, a, cseCredsUse},
+		{"cron, site changed", false, false, true, b, cseCredsRefuse},
+		{"cron, site never recorded", false, false, true, "", cseCredsRefuse},
+		{"cron, no credentials", false, false, false, a, cseCredsRefuse},
+		{"cron, reset", false, true, true, a, cseCredsRefuse},
+		{"hand, same site", true, false, true, a, cseCredsUse},
+		{"hand, site changed", true, false, true, b, cseCredsPrompt},
+		{"hand, site never recorded", true, false, true, "", cseCredsConfirm},
+		{"hand, no credentials", true, false, false, "", cseCredsPrompt},
+		{"hand, reset", true, true, true, a, cseCredsPrompt},
+	}
+	for _, tt := range tests {
+		if got := cseCredentialUse(tt.interactive, tt.reset, tt.stored, tt.boundTo, a); got != tt.want {
+			t.Errorf("%s: got %d, want %d", tt.name, got, tt.want)
+		}
 	}
 }
 
@@ -190,5 +249,45 @@ func TestCSEOrigin(t *testing.T) {
 	}
 	if cseOrigin("https://cse.example.com:8443/") == cseOrigin("https://cse.example.com/") {
 		t.Fatal("port ignored")
+	}
+}
+
+// fakeCreds is an in-memory credential store whose Update can fail for one service.
+type fakeCreds struct {
+	services.CredentialsService
+	data    map[string]string
+	failFor string
+}
+
+func (f *fakeCreds) Update(service, username string, _ *string) error {
+	if service == f.failFor {
+		return errors.New("disk full")
+	}
+	f.data[service] = username
+	return nil
+}
+
+func (f *fakeCreds) Delete(service string) error {
+	delete(f.data, service)
+	return nil
+}
+
+func TestSaveCSECredentials(t *testing.T) {
+	const a, b = "https://a.example.com", "https://b.example.com"
+	creds := &models.Credentials{Username: "john.doe", Password: "secret"}
+
+	store := &fakeCreds{data: map[string]string{models.ServiceCSE: "old", models.ServiceCSEOrigin: a}}
+	if err := saveCSECredentials(store, creds, true, b); err != nil || store.data[models.ServiceCSE] != "john.doe" || store.data[models.ServiceCSEOrigin] != b {
+		t.Fatalf("saved %v (%v)", store.data, err)
+	}
+
+	// Saving the new credentials fails: the old site must not keep them, nor
+	// be left bound to anything automatic runs would sign in to.
+	store = &fakeCreds{data: map[string]string{models.ServiceCSE: "old", models.ServiceCSEOrigin: a}, failFor: models.ServiceCSE}
+	if err := saveCSECredentials(store, creds, true, b); err == nil {
+		t.Fatal("error dropped")
+	}
+	if _, ok := store.data[models.ServiceCSEOrigin]; ok {
+		t.Fatalf("site kept after a failed save: %v", store.data)
 	}
 }

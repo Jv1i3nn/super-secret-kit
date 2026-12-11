@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -39,6 +40,9 @@ const cseCronMarker = "# ssk:cse-advent"
 
 // cseSigninFailed marks an automatic sign-in that needs a run by hand.
 const cseSigninFailed = "cse-advent.signin-failed"
+
+// cseRunLock is held by the automatic run in progress.
+const cseRunLock = "cse-advent.lock"
 
 var errCSENeedsCode = errors.New("the CSE asks for an email code: run 'ssk cse advent' by hand once")
 
@@ -71,9 +75,11 @@ when the site's device cookie expires. Without a terminal (cron) the command
 signs in again with the stored credentials, and fails if the site asks for a
 code. If a run that signed in fails, at sign-in or later, automatic runs stop
 signing in until a run succeeds, usually by hand while the session is valid
-(marker ~/.ssk/cse-advent.signin-failed). The credentials are bound to the
-site they signed in to (service "cse-origin"): after a URL change, automatic
-runs refuse to sign in and a run by hand asks for them again.
+(marker ~/.ssk/cse-advent.signin-failed). One automatic run at a time
+(lock ~/.ssk/cse-advent.lock). The credentials are saved with the site they
+signed in to (service "cse-origin"), only once signed in: automatic runs only
+send them to that site, and a run by hand asks for them again on another one,
+or asks before sending them if no site is recorded yet.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -184,6 +190,13 @@ func runCSEAdvent() (string, error) {
 	if cseResetCreds && !interactive {
 		return "", errors.New("--reset-credentials needs a terminal to enter the login and password")
 	}
+	if !interactive {
+		unlock, lockErr := lockCSERun(filepath.Join(sskDir, cseRunLock))
+		if lockErr != nil {
+			return "", lockErr
+		}
+		defer unlock()
+	}
 	credsService, err := initCredentialsService()
 	if err != nil {
 		return "", err
@@ -195,44 +208,20 @@ func runCSEAdvent() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	failedMarker := filepath.Join(sskDir, cseSigninFailed)
-	// The credentials belong to the site they last signed in to: never send
-	// them to another one without asking.
-	origin := cseOrigin(adventURL)
-	saved, originErr := credsService.Get(models.ServiceCSEOrigin)
-	sameSite := originErr == nil && saved.Username == origin
-	login := func() error {
-		// The PHP session dies overnight, but the device cookie kept from the
-		// last code usually spares the code: without a terminal, sign in with
-		// the stored credentials and fail only if the site asks for a code.
-		var creds *models.Credentials
-		if interactive {
-			forcePrompt := cseResetCreds
-			if originErr == nil && !sameSite {
-				fmt.Printf("⚠️ The CSE site changed (%s): enter the login and password for this site.\n", origin)
-				forcePrompt = true
-			}
-			var credsErr error
-			creds, credsErr = getOrPromptCredentials(credsService, CredentialOptions{
-				Service:        models.ServiceCSE,
-				UsernamePrompt: "CSE login:",
-				PasswordPrompt: "CSE password:",
-				ForcePrompt:    forcePrompt,
-			})
-			if credsErr != nil {
-				return fmt.Errorf("failed to get CSE credentials: %w", credsErr)
-			}
-		} else {
-			if !sameSite {
-				return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
-			}
-			var getErr error
-			if creds, getErr = credsService.Get(models.ServiceCSE); getErr != nil {
-				return fmt.Errorf("no stored CSE credentials (%v): run 'ssk cse advent' by hand once", getErr)
-			}
-		}
-		fmt.Println("🔐 Signing in to the CSE website...")
 
+	// The credentials belong to the site they signed in to (cse-origin, saved
+	// with them after a sign-in): never send them to another one unasked.
+	origin := cseOrigin(adventURL)
+	stored, storedErr := credsService.Get(models.ServiceCSE)
+	var boundTo string
+	if saved, getErr := credsService.Get(models.ServiceCSEOrigin); getErr == nil {
+		boundTo = saved.Username
+	}
+	failedMarker := filepath.Join(sskDir, cseSigninFailed)
+	attempted := false // an automatic run posted, or may have posted, the password
+
+	login := func(creds *models.Credentials) error {
+		fmt.Println("🔐 Signing in to the CSE website...")
 		var email string
 		chooseEmail := func(masked []string) (string, error) {
 			if !interactive {
@@ -254,6 +243,11 @@ func runCSEAdvent() (string, error) {
 			}
 			return loginErr
 		}
+		if creds != stored || boundTo != origin {
+			if saveErr := saveCSECredentials(credsService, creds, creds != stored, origin); saveErr != nil {
+				return saveErr
+			}
+		}
 		if email != "" {
 			if saveErr := credsService.Update(models.ServiceCSEEmail, email, nil); saveErr != nil {
 				fmt.Printf("⚠️ Could not remember the email address: %v\n", saveErr)
@@ -261,21 +255,53 @@ func runCSEAdvent() (string, error) {
 		}
 		return nil
 	}
-	signIn := login
-	if !interactive {
-		signIn = func() error { return unattendedLogin(failedMarker, login) }
+	signIn := func() error {
+		var creds *models.Credentials
+		switch cseCredentialUse(interactive, cseResetCreds, storedErr == nil, boundTo, origin) {
+		case cseCredsRefuse: // before the marker: nothing was sent
+			if storedErr != nil {
+				return fmt.Errorf("no stored CSE credentials (%v): run 'ssk cse advent' by hand once", storedErr)
+			}
+			return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
+		case cseCredsUse:
+			creds = stored
+		case cseCredsConfirm:
+			answer, promptErr := promptCSE(fmt.Sprintf("Send the stored CSE login %s to %s? [Y/n]", stored.Username, origin))
+			if promptErr != nil {
+				return promptErr
+			}
+			if answer == "" || strings.ContainsAny(strings.ToLower(answer[:1]), "yo") {
+				creds = stored
+			}
+		}
+		if creds == nil {
+			if boundTo != "" && boundTo != origin {
+				fmt.Printf("⚠️ The CSE site changed (%s): enter the login and password for this site.\n", origin)
+			}
+			var promptErr error
+			// Saved only once they signed in, with their site.
+			creds, promptErr = getOrPromptCredentials(credsService, CredentialOptions{
+				Service:        models.ServiceCSE,
+				UsernamePrompt: "CSE login:",
+				PasswordPrompt: "CSE password:",
+				ForcePrompt:    true,
+				SkipSave:       true,
+			})
+			if promptErr != nil {
+				return fmt.Errorf("failed to get CSE credentials: %w", promptErr)
+			}
+		}
+		if interactive {
+			return login(creds)
+		}
+		attempted = true
+		return unattendedLogin(failedMarker, func() error { return login(creds) })
 	}
 
 	outcome, err := client.OpenTodayCase(time.Now().Day(), signIn)
+	settleCSEMarker(failedMarker, attempted, err)
 	if err != nil {
 		return "", err
-	}
-	_ = os.Remove(failedMarker) // only a successful run lets cron sign in again
-	if !sameSite {
-		// Signed in to this site, now or with cookies only it could set.
-		if saveErr := credsService.Update(models.ServiceCSEOrigin, origin, nil); saveErr != nil {
-			fmt.Printf("⚠️ Could not remember the CSE site: %v\n", saveErr)
-		}
 	}
 	fmt.Println("🎄 " + outcome)
 	if strings.HasPrefix(outcome, cse.NothingToOpen) {
@@ -284,26 +310,88 @@ func runCSEAdvent() (string, error) {
 	return outcome, nil
 }
 
+const (
+	cseCredsUse     = iota // send the stored credentials
+	cseCredsConfirm        // ask before sending them to this site
+	cseCredsPrompt         // ask for the credentials
+	cseCredsRefuse         // without a terminal: fail before posting anything
+)
+
+// cseCredentialUse decides how to sign in to origin. Stored credentials go
+// unasked only to boundTo, the site they last signed in to; without a record
+// (stored before sites were) a run by hand asks first.
+func cseCredentialUse(interactive, reset, stored bool, boundTo, origin string) int {
+	switch {
+	case !interactive && (reset || !stored || boundTo != origin):
+		return cseCredsRefuse
+	case reset || !stored:
+		return cseCredsPrompt
+	case boundTo == origin:
+		return cseCredsUse
+	case boundTo == "":
+		return cseCredsConfirm
+	}
+	return cseCredsPrompt // the site changed
+}
+
+// saveCSECredentials records the credentials that just signed in to origin.
+// The old site is forgotten first: if a step fails, automatic runs refuse to
+// sign in rather than send these credentials to it.
+func saveCSECredentials(credsService services.CredentialsService, creds *models.Credentials, changed bool, origin string) error {
+	if err := credsService.Delete(models.ServiceCSEOrigin); err != nil {
+		return fmt.Errorf("failed to forget the previous CSE site: %w", err)
+	}
+	if changed {
+		if err := credsService.Update(models.ServiceCSE, creds.Username, &creds.Password); err != nil {
+			return fmt.Errorf("failed to save CSE credentials: %w", err)
+		}
+		fmt.Println("✅ CSE credentials saved")
+	}
+	if err := credsService.Update(models.ServiceCSEOrigin, origin, nil); err != nil {
+		return fmt.Errorf("failed to remember the CSE site: %w", err)
+	}
+	return nil
+}
+
+// lockCSERun keeps a single automatic run at a time, until unlock or exit.
+func lockCSERun(path string) (unlock func(), err error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, errors.New("another automatic CSE run is in progress")
+	}
+	return func() { _ = f.Close() }, nil
+}
+
 // unattendedLogin lets automatic runs sign in once until a run succeeds: a
 // code request, a rejected password or an unknown page after the password
-// would otherwise repeat every hour with the cron fallback. Any failure keeps
-// the marker, even a network one: an error does not tell whether the password
-// was posted. Only a successful run removes it. The marker is created
-// exclusively, so two runs cannot both sign in, and written again on failure
-// in case a run that succeeded meanwhile removed it.
+// would otherwise repeat every hour with the cron fallback. The marker is
+// written before the password is posted, so a run killed midway keeps it.
 func unattendedLogin(marker string, login func() error) error {
-	f, err := os.OpenFile(marker, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return errors.New("automatic CSE sign-ins are paused after an earlier failure, or one is running: run 'ssk cse advent' by hand once")
+	if _, err := os.Stat(marker); err == nil {
+		return errors.New("automatic CSE sign-ins are paused after an earlier failure: run 'ssk cse advent' by hand once")
 	}
-	if err != nil {
+	if err := os.WriteFile(marker, nil, 0o600); err != nil {
 		return err
 	}
-	_ = f.Close()
-	if err = login(); err != nil {
+	return login()
+}
+
+// settleCSEMarker ends a run: success lets automatic runs sign in again; any
+// failure of an automatic run that signed in keeps them paused, even a network
+// error (it does not tell whether the password was posted) or a failure after
+// the sign-in. The marker is written back in case a run by hand removed it
+// meanwhile.
+func settleCSEMarker(marker string, attempted bool, err error) {
+	switch {
+	case err == nil:
+		_ = os.Remove(marker)
+	case attempted:
 		_ = os.WriteFile(marker, nil, 0o600)
 	}
-	return err
 }
 
 // cseOrigin is the site the credentials are bound to.
