@@ -79,9 +79,9 @@ signing in until a run succeeds, usually by hand while the session is valid
 (lock ~/.ssk/cse-advent.lock). The credentials are saved in the record of
 the site they signed in to, once the page links to the calendar: automatic
 runs only send them to that site, and a run by hand asks for them on another
-one. The single "cse" record of older versions is used for the site recorded
-with it, a run by hand asks before sending it elsewhere, and it is removed
-once credentials are saved for a site.
+one. The single "cse" record of older versions is only sent once confirmed
+by hand, then removed once credentials are saved for a site: an older version
+then asks for them again.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -213,15 +213,11 @@ func runCSEAdvent() (string, error) {
 
 	// Credentials are stored per site (service "cse@<origin>"): one record
 	// read and written at once, so they never go to another site unasked.
-	// Older versions stored "cse" and "cse-origin" apart; this version only
-	// deletes those, so reading the pair cannot mix two sites.
+	// The single "cse" record of older versions says nothing of its site: it
+	// is only sent once confirmed by hand.
 	origin := cseOrigin(adventURL)
 	site, siteErr := credsService.Get(cseSiteService(origin))
 	legacy, legacyErr := credsService.Get(models.ServiceCSE)
-	var boundTo string
-	if saved, getErr := credsService.Get(models.ServiceCSEOrigin); getErr == nil {
-		boundTo = saved.Username
-	}
 	failedMarker := filepath.Join(sskDir, cseSigninFailed)
 	attempted := false            // an automatic run posted, or may have posted, the password
 	var saveSignedIn func() error // set by login, run once the calendar shows it worked
@@ -261,19 +257,14 @@ func runCSEAdvent() (string, error) {
 	}
 	signIn := func() error {
 		var creds *models.Credentials
-		switch cseCredentialUse(interactive, cseResetCreds, siteErr == nil, legacyErr == nil, boundTo == origin) {
+		switch cseCredentialUse(interactive, cseResetCreds, siteErr == nil, legacyErr == nil) {
 		case cseCredsRefuse: // before the marker: nothing was sent
-			if legacyErr == nil && boundTo != "" {
-				return fmt.Errorf("the CSE credentials are bound to %s, not %s: if the site changed, run 'ssk cse advent --install-cron' again, otherwise run 'ssk cse advent' by hand once", boundTo, origin)
-			}
 			if legacyErr == nil {
 				return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
 			}
 			return fmt.Errorf("no stored CSE credentials for %s (%v): run 'ssk cse advent' by hand once", origin, siteErr)
 		case cseCredsUse:
 			creds = site
-		case cseCredsUseLegacy:
-			creds = legacy
 		case cseCredsConfirm:
 			answer, promptErr := promptCSE(fmt.Sprintf("Send the stored CSE login %s to %s? [Y/n]", legacy.Username, origin))
 			if promptErr != nil {
@@ -323,17 +314,16 @@ func runCSEAdvent() (string, error) {
 }
 
 const (
-	cseCredsUse       = iota // send the credentials stored for this site
-	cseCredsUseLegacy        // send the older "cse" record, bound to this site
-	cseCredsConfirm          // ask before sending the older record to this site
-	cseCredsPrompt           // ask for the credentials
-	cseCredsRefuse           // without a terminal: fail before posting anything
+	cseCredsUse     = iota // send the credentials stored for this site
+	cseCredsConfirm        // ask before sending the older "cse" record to this site
+	cseCredsPrompt         // ask for the credentials
+	cseCredsRefuse         // without a terminal: fail before posting anything
 )
 
 // cseCredentialUse decides how to sign in. Credentials go unasked only to
 // the site they are stored for; the older unbound record needs a run by hand
 // to confirm it.
-func cseCredentialUse(interactive, reset, site, legacy, legacyBound bool) int {
+func cseCredentialUse(interactive, reset, site, legacy bool) int {
 	switch {
 	case reset:
 		if interactive {
@@ -342,8 +332,6 @@ func cseCredentialUse(interactive, reset, site, legacy, legacyBound bool) int {
 		return cseCredsRefuse
 	case site:
 		return cseCredsUse
-	case legacy && legacyBound:
-		return cseCredsUseLegacy
 	case !interactive:
 		return cseCredsRefuse
 	case legacy:

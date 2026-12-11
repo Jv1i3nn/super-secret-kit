@@ -10,7 +10,7 @@ const (
 	ServiceJiraTempo  = "jira_tempo"
 	ServiceCSE        = "cse" // per site: "cse@<origin>"; alone, from older versions
 	ServiceCSEEmail   = "cse-email"
-	ServiceCSEOrigin  = "cse-origin" // older versions: site of the "cse" record
+	ServiceCSEOrigin  = "cse-origin" // left by pre-release builds, only deleted
 )
 
 // Credentials represents encrypted user credentials for external services

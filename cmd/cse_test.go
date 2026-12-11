@@ -220,23 +220,21 @@ func TestLockCSERun(t *testing.T) {
 
 func TestCSECredentialUse(t *testing.T) {
 	tests := []struct {
-		name                                          string
-		interactive, reset, site, legacy, legacyBound bool
-		want                                          int
+		name                             string
+		interactive, reset, site, legacy bool
+		want                             int
 	}{
-		{"cron, stored for this site", false, false, true, false, false, cseCredsUse},
-		{"cron, older record bound to this site", false, false, false, true, true, cseCredsUseLegacy},
-		{"cron, older record of another site", false, false, false, true, false, cseCredsRefuse},
-		{"cron, nothing stored for this site", false, false, false, false, false, cseCredsRefuse},
-		{"cron, reset", false, true, true, false, false, cseCredsRefuse},
-		{"hand, stored for this site", true, false, true, true, false, cseCredsUse},
-		{"hand, older record bound to this site", true, false, false, true, true, cseCredsUseLegacy},
-		{"hand, older record of another site", true, false, false, true, false, cseCredsConfirm},
-		{"hand, nothing stored", true, false, false, false, false, cseCredsPrompt},
-		{"hand, reset", true, true, true, true, true, cseCredsPrompt},
+		{"cron, stored for this site", false, false, true, true, cseCredsUse},
+		{"cron, only the older record", false, false, false, true, cseCredsRefuse},
+		{"cron, nothing stored", false, false, false, false, cseCredsRefuse},
+		{"cron, reset", false, true, true, false, cseCredsRefuse},
+		{"hand, stored for this site", true, false, true, true, cseCredsUse},
+		{"hand, only the older record", true, false, false, true, cseCredsConfirm},
+		{"hand, nothing stored", true, false, false, false, cseCredsPrompt},
+		{"hand, reset", true, true, true, true, cseCredsPrompt},
 	}
 	for _, tt := range tests {
-		if got := cseCredentialUse(tt.interactive, tt.reset, tt.site, tt.legacy, tt.legacyBound); got != tt.want {
+		if got := cseCredentialUse(tt.interactive, tt.reset, tt.site, tt.legacy); got != tt.want {
 			t.Errorf("%s: got %d, want %d", tt.name, got, tt.want)
 		}
 	}
