@@ -289,3 +289,26 @@ func TestLoginStopsBeforeEmailingCode(t *testing.T) {
 		t.Fatalf("err=%v emailPosted=%v", err, emailPosted)
 	}
 }
+
+func TestOpenTodayCaseSignedIn(t *testing.T) {
+	for _, works := range []bool{false, true} {
+		loggedIn := false
+		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if works && loggedIn {
+				fmt.Fprint(w, homePage)
+				return
+			}
+			fmt.Fprint(w, loginPage) // a login that did not work, e.g. a captcha page
+		}))
+		calls := 0
+		login := func() error { loggedIn = true; return nil }
+		_, err := tlsClient(t, srv, t.TempDir()).OpenTodayCase(11, login, func() error { calls++; return nil })
+		srv.Close()
+		if !works && (calls != 0 || err == nil || !strings.Contains(err.Error(), "still not signed in")) {
+			t.Fatalf("credentials confirmed after a login that did not work: calls=%d err=%v", calls, err)
+		}
+		if works && calls != 1 {
+			t.Fatalf("signed-in callback calls: %d (err=%v)", calls, err)
+		}
+	}
+}
