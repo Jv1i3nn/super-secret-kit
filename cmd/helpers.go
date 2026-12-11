@@ -21,6 +21,7 @@ type CredentialOptions struct {
 	SkipPassword   bool
 	ForcePrompt    bool
 	PromptOTP      bool
+	SkipSave       bool // return the entered credentials without storing them
 }
 
 // getOrPromptArkeviaCredentials handles getting/prompting Arkevia credentials and optional 2FA secret (arkevia-otp)
@@ -116,6 +117,10 @@ func getOrPromptCredentials(credsService services.CredentialsService, opts Crede
 
 		password = string(bytePassword)
 		password = strings.TrimSpace(password)
+	}
+
+	if opts.SkipSave {
+		return &models.Credentials{Service: opts.Service, Username: username, Password: password}, nil
 	}
 
 	// Save credentials
