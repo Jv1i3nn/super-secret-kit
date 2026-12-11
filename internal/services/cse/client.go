@@ -484,8 +484,9 @@ func (c *Client) Login(login, password string, chooseEmail func(masked []string)
 
 // OpenTodayCase opens the advent calendar box of day (today's day of month,
 // the only box the game lets you open). login is called when the stored
-// session is missing or expired. It returns a one-line outcome.
-func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
+// session is missing or expired, then signedIn once the calendar page proves
+// the login worked. It returns a one-line outcome.
+func (c *Client) OpenTodayCase(day int, login, signedIn func() error) (string, error) {
 	page, u, err := c.get(c.adventURL.String())
 	if err != nil {
 		return "", fmt.Errorf("failed to load CSE advent page: %w", err)
@@ -507,6 +508,9 @@ func (c *Client) OpenTodayCase(day int, login func() error) (string, error) {
 		}
 		if signedOut(u, page) {
 			return "", fmt.Errorf("still not signed in after login (page saved to %s)", c.dump("advent-page", page))
+		}
+		if saveErr := signedIn(); saveErr != nil {
+			return "", saveErr
 		}
 	}
 	if saveErr := c.saveCookies(); saveErr != nil {

@@ -77,7 +77,8 @@ code. If a run that signed in fails, at sign-in or later, automatic runs stop
 signing in until a run succeeds, usually by hand while the session is valid
 (marker ~/.ssk/cse-advent.signin-failed). One automatic run at a time
 (lock ~/.ssk/cse-advent.lock). The credentials are saved with the site they
-signed in to (service "cse-origin"), only once signed in: automatic runs only
+signed in to (service "cse-origin"), once the calendar page shows the sign-in
+worked: automatic runs only
 send them to that site, and a run by hand asks for them again on another one,
 or asks before sending them if no site is recorded yet.
 
@@ -218,7 +219,8 @@ func runCSEAdvent() (string, error) {
 		boundTo = saved.Username
 	}
 	failedMarker := filepath.Join(sskDir, cseSigninFailed)
-	attempted := false // an automatic run posted, or may have posted, the password
+	attempted := false            // an automatic run posted, or may have posted, the password
+	var saveSignedIn func() error // set by login, run once the calendar shows it worked
 
 	login := func(creds *models.Credentials) error {
 		fmt.Println("🔐 Signing in to the CSE website...")
@@ -244,9 +246,7 @@ func runCSEAdvent() (string, error) {
 			return loginErr
 		}
 		if creds != stored || boundTo != origin {
-			if saveErr := saveCSECredentials(credsService, creds, creds != stored, origin); saveErr != nil {
-				return saveErr
-			}
+			saveSignedIn = func() error { return saveCSECredentials(credsService, creds, creds != stored, origin) }
 		}
 		if email != "" {
 			if saveErr := credsService.Update(models.ServiceCSEEmail, email, nil); saveErr != nil {
@@ -261,6 +261,9 @@ func runCSEAdvent() (string, error) {
 		case cseCredsRefuse: // before the marker: nothing was sent
 			if storedErr != nil {
 				return fmt.Errorf("no stored CSE credentials (%v): run 'ssk cse advent' by hand once", storedErr)
+			}
+			if boundTo != "" {
+				return fmt.Errorf("the CSE credentials are bound to %s, not %s: if the site changed, run 'ssk cse advent --install-cron' again, otherwise run 'ssk cse advent' by hand once", boundTo, origin)
 			}
 			return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
 		case cseCredsUse:
@@ -298,7 +301,13 @@ func runCSEAdvent() (string, error) {
 		return unattendedLogin(failedMarker, func() error { return login(creds) })
 	}
 
-	outcome, err := client.OpenTodayCase(time.Now().Day(), signIn)
+	signedIn := func() error {
+		if saveSignedIn == nil {
+			return nil
+		}
+		return saveSignedIn()
+	}
+	outcome, err := client.OpenTodayCase(time.Now().Day(), signIn, signedIn)
 	settleCSEMarker(failedMarker, attempted, err)
 	if err != nil {
 		return "", err
@@ -361,7 +370,10 @@ func lockCSERun(path string) (unlock func(), err error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		_ = f.Close()
-		return nil, errors.New("another automatic CSE run is in progress")
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			return nil, errors.New("another automatic CSE run is in progress")
+		}
+		return nil, fmt.Errorf("failed to lock %s: %w", path, err)
 	}
 	return func() { _ = f.Close() }, nil
 }
