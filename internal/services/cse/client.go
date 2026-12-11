@@ -484,9 +484,10 @@ func (c *Client) Login(login, password string, chooseEmail func(masked []string)
 
 // OpenTodayCase opens the advent calendar box of day (today's day of month,
 // the only box the game lets you open). login is called when the stored
-// session is missing or expired, then signedIn once the calendar page proves
-// the login worked. It returns a one-line outcome.
+// session is missing or expired, then signedIn once the page links to the
+// calendar, which proves the login worked. It returns a one-line outcome.
 func (c *Client) OpenTodayCase(day int, login, signedIn func() error) (string, error) {
+	loggedIn := false
 	page, u, err := c.get(c.adventURL.String())
 	if err != nil {
 		return "", fmt.Errorf("failed to load CSE advent page: %w", err)
@@ -509,17 +510,22 @@ func (c *Client) OpenTodayCase(day int, login, signedIn func() error) (string, e
 		if signedOut(u, page) {
 			return "", fmt.Errorf("still not signed in after login (page saved to %s)", c.dump("advent-page", page))
 		}
-		if saveErr := signedIn(); saveErr != nil {
-			return "", saveErr
-		}
+		loggedIn = true
+	}
+
+	// Only the signed-in page links to the calendar: a maintenance page
+	// passes signedOut but proves nothing.
+	link := findGameLink(page)
+	if link == "" {
+		return "", fmt.Errorf("advent calendar link not found (page saved to %s)", c.dump("advent-page", page))
 	}
 	if saveErr := c.saveCookies(); saveErr != nil {
 		return "", fmt.Errorf("failed to save CSE session: %w", saveErr)
 	}
-
-	link := findGameLink(page)
-	if link == "" {
-		return "", fmt.Errorf("advent calendar link not found (page saved to %s)", c.dump("advent-page", page))
+	if loggedIn {
+		if saveErr := signedIn(); saveErr != nil {
+			return "", saveErr
+		}
 	}
 	gameURL, err := u.Parse(link)
 	if err != nil {

@@ -8,9 +8,9 @@ const (
 	ServiceArkeviaOTP = "arkevia-otp"
 	ServiceJira       = "jira"
 	ServiceJiraTempo  = "jira_tempo"
-	ServiceCSE        = "cse"
+	ServiceCSE        = "cse" // per site: "cse@<origin>"; alone, from older versions
 	ServiceCSEEmail   = "cse-email"
-	ServiceCSEOrigin  = "cse-origin" // site the cse credentials last signed in to
+	ServiceCSEOrigin  = "cse-origin" // older versions: site of the "cse" record
 )
 
 // Credentials represents encrypted user credentials for external services

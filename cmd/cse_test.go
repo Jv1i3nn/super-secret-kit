@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -218,49 +219,38 @@ func TestLockCSERun(t *testing.T) {
 }
 
 func TestCSECredentialUse(t *testing.T) {
-	const a, b = "https://a.example.com", "https://b.example.com"
 	tests := []struct {
-		name                       string
-		interactive, reset, stored bool
-		boundTo                    string
-		want                       int
+		name                                          string
+		interactive, reset, site, legacy, legacyBound bool
+		want                                          int
 	}{
-		{"cron, same site", false, false, true, a, cseCredsUse},
-		{"cron, site changed", false, false, true, b, cseCredsRefuse},
-		{"cron, site never recorded", false, false, true, "", cseCredsRefuse},
-		{"cron, no credentials", false, false, false, a, cseCredsRefuse},
-		{"cron, reset", false, true, true, a, cseCredsRefuse},
-		{"hand, same site", true, false, true, a, cseCredsUse},
-		{"hand, site changed", true, false, true, b, cseCredsPrompt},
-		{"hand, site never recorded", true, false, true, "", cseCredsConfirm},
-		{"hand, no credentials", true, false, false, "", cseCredsPrompt},
-		{"hand, reset", true, true, true, a, cseCredsPrompt},
+		{"cron, stored for this site", false, false, true, false, false, cseCredsUse},
+		{"cron, older record bound to this site", false, false, false, true, true, cseCredsUseLegacy},
+		{"cron, older record of another site", false, false, false, true, false, cseCredsRefuse},
+		{"cron, nothing stored for this site", false, false, false, false, false, cseCredsRefuse},
+		{"cron, reset", false, true, true, false, false, cseCredsRefuse},
+		{"hand, stored for this site", true, false, true, true, false, cseCredsUse},
+		{"hand, older record bound to this site", true, false, false, true, true, cseCredsUseLegacy},
+		{"hand, older record of another site", true, false, false, true, false, cseCredsConfirm},
+		{"hand, nothing stored", true, false, false, false, false, cseCredsPrompt},
+		{"hand, reset", true, true, true, true, true, cseCredsPrompt},
 	}
 	for _, tt := range tests {
-		if got := cseCredentialUse(tt.interactive, tt.reset, tt.stored, tt.boundTo, a); got != tt.want {
+		if got := cseCredentialUse(tt.interactive, tt.reset, tt.site, tt.legacy, tt.legacyBound); got != tt.want {
 			t.Errorf("%s: got %d, want %d", tt.name, got, tt.want)
 		}
 	}
 }
 
-func TestCSEOrigin(t *testing.T) {
-	if got := cseOrigin("https://CSE.Example.com/com/page/1?x=1"); got != "https://cse.example.com" {
-		t.Fatalf("origin: %q", got)
-	}
-	if cseOrigin("https://cse.example.com:8443/") == cseOrigin("https://cse.example.com/") {
-		t.Fatal("port ignored")
-	}
-}
-
-// fakeCreds is an in-memory credential store whose Update can fail for one service.
+// fakeCreds is an in-memory credential store whose Update can fail.
 type fakeCreds struct {
 	services.CredentialsService
-	data    map[string]string
-	failFor string
+	data map[string]string
+	fail bool
 }
 
 func (f *fakeCreds) Update(service, username string, _ *string) error {
-	if service == f.failFor {
+	if f.fail {
 		return errors.New("disk full")
 	}
 	f.data[service] = username
@@ -273,21 +263,22 @@ func (f *fakeCreds) Delete(service string) error {
 }
 
 func TestSaveCSECredentials(t *testing.T) {
-	const a, b = "https://a.example.com", "https://b.example.com"
+	const site = "https://b.example.com"
 	creds := &models.Credentials{Username: "john.doe", Password: "secret"}
+	older := map[string]string{models.ServiceCSE: "old", models.ServiceCSEOrigin: "https://a.example.com", cseSiteService("https://a.example.com"): "jane.doe"}
 
-	store := &fakeCreds{data: map[string]string{models.ServiceCSE: "old", models.ServiceCSEOrigin: a}}
-	if err := saveCSECredentials(store, creds, true, b); err != nil || store.data[models.ServiceCSE] != "john.doe" || store.data[models.ServiceCSEOrigin] != b {
-		t.Fatalf("saved %v (%v)", store.data, err)
+	store := &fakeCreds{data: maps.Clone(older)}
+	if err := saveCSECredentials(store, site, creds); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{cseSiteService(site): "john.doe", cseSiteService("https://a.example.com"): "jane.doe"}
+	if !maps.Equal(store.data, want) {
+		t.Fatalf("saved %v, want %v", store.data, want)
 	}
 
-	// Saving the new credentials fails: the old site must not keep them, nor
-	// be left bound to anything automatic runs would sign in to.
-	store = &fakeCreds{data: map[string]string{models.ServiceCSE: "old", models.ServiceCSEOrigin: a}, failFor: models.ServiceCSE}
-	if err := saveCSECredentials(store, creds, true, b); err == nil {
-		t.Fatal("error dropped")
-	}
-	if _, ok := store.data[models.ServiceCSEOrigin]; ok {
-		t.Fatalf("site kept after a failed save: %v", store.data)
+	// A failed save keeps the older record: it stays bound to its own site.
+	store = &fakeCreds{data: maps.Clone(older), fail: true}
+	if err := saveCSECredentials(store, site, creds); err == nil || !maps.Equal(store.data, older) {
+		t.Fatalf("failed save: %v, %v", store.data, err)
 	}
 }

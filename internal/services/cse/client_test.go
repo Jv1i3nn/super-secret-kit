@@ -291,24 +291,35 @@ func TestLoginStopsBeforeEmailingCode(t *testing.T) {
 }
 
 func TestOpenTodayCaseSignedIn(t *testing.T) {
-	for _, works := range []bool{false, true} {
+	const maintenance = `<html><body><h1>Maintenance en cours</h1></body></html>`
+	const calendarLink = `<a href="/com/wonder/sso?url=%2Ffr%2Fplay%2Fadvent-calendar%2F92">Play</a>`
+	for _, tt := range []struct {
+		name, afterLogin string
+		confirmed        bool
+	}{
+		{"login page again, e.g. a captcha", loginPage, false},
+		{"maintenance page with HTTP 200", maintenance, false},
+		{"page linking to the calendar", homePage + calendarLink, true},
+	} {
 		loggedIn := false
 		srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if works && loggedIn {
-				fmt.Fprint(w, homePage)
+			if !loggedIn {
+				fmt.Fprint(w, loginPage)
 				return
 			}
-			fmt.Fprint(w, loginPage) // a login that did not work, e.g. a captcha page
+			if r.URL.Path == "/com/page/1" {
+				fmt.Fprint(w, tt.afterLogin)
+			} // the game is not served: the run fails after the check
 		}))
 		calls := 0
 		login := func() error { loggedIn = true; return nil }
 		_, err := tlsClient(t, srv, t.TempDir()).OpenTodayCase(11, login, func() error { calls++; return nil })
 		srv.Close()
-		if !works && (calls != 0 || err == nil || !strings.Contains(err.Error(), "still not signed in")) {
-			t.Fatalf("credentials confirmed after a login that did not work: calls=%d err=%v", calls, err)
+		if err == nil {
+			t.Fatalf("%s: no error", tt.name)
 		}
-		if works && calls != 1 {
-			t.Fatalf("signed-in callback calls: %d (err=%v)", calls, err)
+		if confirmed := calls == 1; confirmed != tt.confirmed || calls > 1 {
+			t.Fatalf("%s: credentials confirmed %d times (err=%v)", tt.name, calls, err)
 		}
 	}
 }

@@ -69,18 +69,19 @@ var cseAdventCmd = &cobra.Command{
 
 The URL of the CSE page linking to the calendar is asked on first use and
 saved as CSE_ADVENT_URL in ~/.ssk/.env. Login and password are stored
-encrypted (service "cse") on first run. The CSE emails a code at login: the
+encrypted per site (service "cse@https://host") on first run. The CSE emails a code at login: the
 session is kept in ~/.ssk/cse_cookies.json, so the code is only asked again
 when the site's device cookie expires. Without a terminal (cron) the command
 signs in again with the stored credentials, and fails if the site asks for a
 code. If a run that signed in fails, at sign-in or later, automatic runs stop
 signing in until a run succeeds, usually by hand while the session is valid
 (marker ~/.ssk/cse-advent.signin-failed). One automatic run at a time
-(lock ~/.ssk/cse-advent.lock). The credentials are saved with the site they
-signed in to (service "cse-origin"), once the calendar page shows the sign-in
-worked: automatic runs only send them to that site, and a run by hand asks
-for them again on another one, or asks before sending them if no site is
-recorded yet.
+(lock ~/.ssk/cse-advent.lock). The credentials are saved in the record of
+the site they signed in to, once the page links to the calendar: automatic
+runs only send them to that site, and a run by hand asks for them on another
+one. The single "cse" record of older versions is used for the site recorded
+with it, a run by hand asks before sending it elsewhere, and it is removed
+once credentials are saved for a site.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
@@ -210,10 +211,13 @@ func runCSEAdvent() (string, error) {
 		return "", err
 	}
 
-	// The credentials belong to the site they signed in to (cse-origin, saved
-	// with them after a sign-in): never send them to another one unasked.
+	// Credentials are stored per site (service "cse@<origin>"): one record
+	// read and written at once, so they never go to another site unasked.
+	// Older versions stored "cse" and "cse-origin" apart; this version only
+	// deletes those, so reading the pair cannot mix two sites.
 	origin := cseOrigin(adventURL)
-	stored, storedErr := credsService.Get(models.ServiceCSE)
+	site, siteErr := credsService.Get(cseSiteService(origin))
+	legacy, legacyErr := credsService.Get(models.ServiceCSE)
 	var boundTo string
 	if saved, getErr := credsService.Get(models.ServiceCSEOrigin); getErr == nil {
 		boundTo = saved.Username
@@ -245,8 +249,8 @@ func runCSEAdvent() (string, error) {
 			}
 			return loginErr
 		}
-		if creds != stored || boundTo != origin {
-			saveSignedIn = func() error { return saveCSECredentials(credsService, creds, creds != stored, origin) }
+		if creds != site {
+			saveSignedIn = func() error { return saveCSECredentials(credsService, origin, creds) }
 		}
 		if email != "" {
 			if saveErr := credsService.Update(models.ServiceCSEEmail, email, nil); saveErr != nil {
@@ -257,34 +261,33 @@ func runCSEAdvent() (string, error) {
 	}
 	signIn := func() error {
 		var creds *models.Credentials
-		switch cseCredentialUse(interactive, cseResetCreds, storedErr == nil, boundTo, origin) {
+		switch cseCredentialUse(interactive, cseResetCreds, siteErr == nil, legacyErr == nil, boundTo == origin) {
 		case cseCredsRefuse: // before the marker: nothing was sent
-			if storedErr != nil {
-				return fmt.Errorf("no stored CSE credentials (%v): run 'ssk cse advent' by hand once", storedErr)
-			}
-			if boundTo != "" {
+			if legacyErr == nil && boundTo != "" {
 				return fmt.Errorf("the CSE credentials are bound to %s, not %s: if the site changed, run 'ssk cse advent --install-cron' again, otherwise run 'ssk cse advent' by hand once", boundTo, origin)
 			}
-			return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
+			if legacyErr == nil {
+				return fmt.Errorf("the CSE credentials are not confirmed for %s: run 'ssk cse advent' by hand once", origin)
+			}
+			return fmt.Errorf("no stored CSE credentials for %s (%v): run 'ssk cse advent' by hand once", origin, siteErr)
 		case cseCredsUse:
-			creds = stored
+			creds = site
+		case cseCredsUseLegacy:
+			creds = legacy
 		case cseCredsConfirm:
-			answer, promptErr := promptCSE(fmt.Sprintf("Send the stored CSE login %s to %s? [Y/n]", stored.Username, origin))
+			answer, promptErr := promptCSE(fmt.Sprintf("Send the stored CSE login %s to %s? [Y/n]", legacy.Username, origin))
 			if promptErr != nil {
 				return promptErr
 			}
 			if answer == "" || strings.ContainsAny(strings.ToLower(answer[:1]), "yo") {
-				creds = stored
+				creds = legacy
 			}
 		}
 		if creds == nil {
-			if boundTo != "" && boundTo != origin {
-				fmt.Printf("⚠️ The CSE site changed (%s): enter the login and password for this site.\n", origin)
-			}
 			var promptErr error
-			// Saved only once they signed in, with their site.
+			// Saved only once the calendar shows they signed in.
 			creds, promptErr = getOrPromptCredentials(credsService, CredentialOptions{
-				Service:        models.ServiceCSE,
+				Service:        cseSiteService(origin),
 				UsernamePrompt: "CSE login:",
 				PasswordPrompt: "CSE password:",
 				ForcePrompt:    true,
@@ -320,44 +323,51 @@ func runCSEAdvent() (string, error) {
 }
 
 const (
-	cseCredsUse     = iota // send the stored credentials
-	cseCredsConfirm        // ask before sending them to this site
-	cseCredsPrompt         // ask for the credentials
-	cseCredsRefuse         // without a terminal: fail before posting anything
+	cseCredsUse       = iota // send the credentials stored for this site
+	cseCredsUseLegacy        // send the older "cse" record, bound to this site
+	cseCredsConfirm          // ask before sending the older record to this site
+	cseCredsPrompt           // ask for the credentials
+	cseCredsRefuse           // without a terminal: fail before posting anything
 )
 
-// cseCredentialUse decides how to sign in to origin. Stored credentials go
-// unasked only to boundTo, the site they last signed in to; without a record
-// (stored before sites were) a run by hand asks first.
-func cseCredentialUse(interactive, reset, stored bool, boundTo, origin string) int {
+// cseCredentialUse decides how to sign in. Credentials go unasked only to
+// the site they are stored for; the older unbound record needs a run by hand
+// to confirm it.
+func cseCredentialUse(interactive, reset, site, legacy, legacyBound bool) int {
 	switch {
-	case !interactive && (reset || !stored || boundTo != origin):
+	case reset:
+		if interactive {
+			return cseCredsPrompt
+		}
 		return cseCredsRefuse
-	case reset || !stored:
-		return cseCredsPrompt
-	case boundTo == origin:
+	case site:
 		return cseCredsUse
-	case boundTo == "":
+	case legacy && legacyBound:
+		return cseCredsUseLegacy
+	case !interactive:
+		return cseCredsRefuse
+	case legacy:
 		return cseCredsConfirm
 	}
-	return cseCredsPrompt // the site changed
+	return cseCredsPrompt
 }
 
-// saveCSECredentials records the credentials that just signed in to origin.
-// The old site is forgotten first: if a step fails, automatic runs refuse to
-// sign in rather than send these credentials to it.
-func saveCSECredentials(credsService services.CredentialsService, creds *models.Credentials, changed bool, origin string) error {
-	if err := credsService.Delete(models.ServiceCSEOrigin); err != nil {
-		return fmt.Errorf("failed to forget the previous CSE site: %w", err)
+// cseSiteService is the credential record of one CSE site.
+func cseSiteService(origin string) string {
+	return models.ServiceCSE + "@" + origin
+}
+
+// saveCSECredentials records the credentials that signed in to origin, in
+// the record of that site, then drops the older unbound record.
+func saveCSECredentials(credsService services.CredentialsService, origin string, creds *models.Credentials) error {
+	if err := credsService.Update(cseSiteService(origin), creds.Username, &creds.Password); err != nil {
+		return fmt.Errorf("failed to save CSE credentials: %w", err)
 	}
-	if changed {
-		if err := credsService.Update(models.ServiceCSE, creds.Username, &creds.Password); err != nil {
-			return fmt.Errorf("failed to save CSE credentials: %w", err)
+	fmt.Printf("✅ CSE credentials saved for %s\n", origin)
+	for _, old := range []string{models.ServiceCSE, models.ServiceCSEOrigin} {
+		if err := credsService.Delete(old); err != nil {
+			fmt.Printf("⚠️ Could not delete the older %s record: %v\n", old, err)
 		}
-		fmt.Println("✅ CSE credentials saved")
-	}
-	if err := credsService.Update(models.ServiceCSEOrigin, origin, nil); err != nil {
-		return fmt.Errorf("failed to remember the CSE site: %w", err)
 	}
 	return nil
 }
