@@ -330,6 +330,26 @@ func (c *Client) loadCookies() {
 	}
 }
 
+// SignedInBefore tells whether the saved session holds cookies set by origin
+// (scheme://host): they are only saved once signed in to that site.
+func SignedInBefore(dir, origin string) bool {
+	data, err := os.ReadFile(filepath.Join(dir, CookieFile))
+	if err != nil {
+		return false
+	}
+	var stored []storedCookie
+	if json.Unmarshal(data, &stored) != nil {
+		return false
+	}
+	for _, sc := range stored {
+		u, err := url.Parse(sc.Origin)
+		if err == nil && strings.EqualFold(u.Scheme+"://"+u.Host, origin) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *Client) saveCookies() error {
 	c.jar.mu.Lock()
 	stored := make([]storedCookie, 0, len(c.jar.cookies))

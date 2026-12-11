@@ -289,3 +289,20 @@ func TestLoginStopsBeforeEmailingCode(t *testing.T) {
 		t.Fatalf("err=%v emailPosted=%v", err, emailPosted)
 	}
 }
+
+func TestSignedInBefore(t *testing.T) {
+	dir := t.TempDir()
+	if SignedInBefore(dir, "https://cse.example.com") {
+		t.Fatal("no session file")
+	}
+	data := `[{"origin":"https://CSE.example.com/com/login","cookie":{"Name":"sid","Value":"x"}}]`
+	if err := os.WriteFile(filepath.Join(dir, CookieFile), []byte(data), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !SignedInBefore(dir, "https://cse.example.com") {
+		t.Fatal("session from the site not found")
+	}
+	if SignedInBefore(dir, "https://other.example.com") || SignedInBefore(dir, "https://cse.example.com:8443") {
+		t.Fatal("session from another site accepted")
+	}
+}
