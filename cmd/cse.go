@@ -78,9 +78,9 @@ signing in until a run succeeds, usually by hand while the session is valid
 (marker ~/.ssk/cse-advent.signin-failed). One automatic run at a time
 (lock ~/.ssk/cse-advent.lock). The credentials are saved with the site they
 signed in to (service "cse-origin"), once the calendar page shows the sign-in
-worked: automatic runs only
-send them to that site, and a run by hand asks for them again on another one,
-or asks before sending them if no site is recorded yet.
+worked: automatic runs only send them to that site, and a run by hand asks
+for them again on another one, or asks before sending them if no site is
+recorded yet.
 
 --install-cron runs the command once a day with anacron, from the user
 crontab, or every hour of December with cron where anacron is missing
