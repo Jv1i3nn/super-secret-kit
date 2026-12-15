@@ -18,7 +18,7 @@ func newJiraActivityCommand() *cobra.Command {
 	command.Flags().String("since", "", "reporting period start, RFC 3339 with timezone (required; inclusive)")
 	command.Flags().String("until", "", "reporting period end, RFC 3339 with timezone (exclusive; default: command start)")
 	command.Flags().String("format", "markdown", "output format (markdown, json)")
-	command.Flags().Int("history-limit", 1000, "skip issue history above this lifetime record count per source (0 disables the record limit)")
+	command.Flags().Int("history-limit", 200, "skip issue history above this lifetime record count per source (0 disables the record limit)")
 	command.Flags().Int("workers", 6, "maximum concurrent issue retrievals (1-32)")
 	return command
 }

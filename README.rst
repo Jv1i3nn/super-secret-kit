@@ -527,7 +527,7 @@ La recherche conserve les candidats mis à jour depuis la borne basse, y compris
 après ``until``, puis filtre leurs événements sur la période. Les candidats sans
 preuve datée sont signalés.
 
-``--history-limit`` fixe un plafond par ticket et par source (1 000 entrées par
+``--history-limit`` fixe un plafond par ticket et par source (200 entrées par
 défaut). Dès la première page, la commande compare le total visible sur toute
 la vie du ticket au plafond, avant le filtrage par date. Si le journal des
 modifications ou les commentaires dépassent ce plafond, les deux historiques
