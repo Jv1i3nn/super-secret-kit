@@ -33,6 +33,7 @@ func TestJiraActivityValidationBeforeSetup(t *testing.T) {
 		{"--since", "2026-10-25T00:00:00Z", "--until", "2026-10-25T00:00:00Z"},
 		{"--since", "2026-10-25T00:00:00Z", "--until", "2026-10-24T00:00:00Z"},
 		{"--since", "2020-01-01T00:00:00Z", "--workers", "0"}, {"--since", "2020-01-01T00:00:00Z", "--workers", "33"},
+		{"--since", "2020-01-01T00:00:00Z", "--history-limit", "-1"},
 		{"--since", "2020-01-01T00:00:00Z", "--comments-limit", "-1"},
 		{"--since", "2020-01-01T00:00:00Z", "--comment-chars", "-1"},
 		{"--since", "2020-01-01T00:00:00Z", "--description-lines", "-1"},
@@ -53,7 +54,7 @@ func TestJiraActivityValidationBeforeSetup(t *testing.T) {
 	started := time.Date(2026, 10, 29, 10, 0, 0, 123, time.UTC)
 	command := activityTestCommand(t, "--since", "2026-10-25T00:00:00Z")
 	opts, err := jiraActivityOptions(command, started)
-	if err != nil || opts.Workers != 6 || !opts.IncludeDevelopment || !opts.Period.Until.Equal(started) {
+	if err != nil || opts.HistoryLimit != 1000 || opts.Workers != 6 || !opts.IncludeDevelopment || !opts.Period.Until.Equal(started) {
 		t.Fatalf("bad defaults %+v %v", opts, err)
 	}
 }

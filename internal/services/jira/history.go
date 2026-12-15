@@ -34,6 +34,24 @@ type issueHistoryPage[T any] struct {
 	Comments   []T   `json:"comments"`
 }
 
+// WithHistoryLimit bounds each source independently on a private client copy.
+func (c *Client) WithHistoryLimit(limit int) *Client {
+	copyClient := *c
+	copyClient.historyLimit = limit
+	return &copyClient
+}
+
+type HistoryLimitError struct {
+	Source string
+	Total  int
+	Limit  int
+	Unit   string
+}
+
+func (e *HistoryLimitError) Error() string {
+	return fmt.Sprintf("%s exceeded the %d %s limit (%d lifetime records)", e.Source, e.Limit, e.Unit, e.Total)
+}
+
 // GetChangelogs retrieves complete visible history, without trusting issue expansions.
 func (c *Client) GetChangelogs(ctx context.Context, issueKey string) ([]Changelog, error) {
 	return getIssueHistoryPages[Changelog](ctx, c, issueKey, "changelog", func(entry Changelog) string { return entry.ID })
@@ -84,6 +102,9 @@ func getIssueHistoryPages[T any](ctx context.Context, client *Client, issueKey, 
 		if data.IsLast != nil && *data.IsLast != last {
 			return nil, fmt.Errorf("%s page %d has inconsistent completion metadata", source, page)
 		}
+		if client.historyLimit > 0 && total > client.historyLimit {
+			return nil, &HistoryLimitError{source, total, client.historyLimit, "record"}
+		}
 		before := len(result)
 		for _, item := range items {
 			id := identity(item)
@@ -106,5 +127,5 @@ func getIssueHistoryPages[T any](ctx context.Context, client *Client, issueKey, 
 		}
 		offset = next
 	}
-	return nil, fmt.Errorf("%s exceeded the %d page limit", source, maxPages)
+	return nil, &HistoryLimitError{source, total, maxPages, "page"}
 }

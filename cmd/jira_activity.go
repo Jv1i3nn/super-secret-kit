@@ -18,6 +18,7 @@ func newJiraActivityCommand() *cobra.Command {
 	command.Flags().String("since", "", "reporting period start, RFC 3339 with timezone (required; inclusive)")
 	command.Flags().String("until", "", "reporting period end, RFC 3339 with timezone (exclusive; default: command start)")
 	command.Flags().String("format", "markdown", "output format (markdown, json)")
+	command.Flags().Int("history-limit", 1000, "skip issue history above this lifetime record count per source (0 disables the record limit)")
 	command.Flags().Int("workers", 6, "maximum concurrent issue retrievals (1-32)")
 	return command
 }
@@ -50,6 +51,13 @@ func jiraActivityOptions(cmd *cobra.Command, started time.Time) (services.JiraAc
 	}
 	if opts.Workers < 1 || opts.Workers > 32 {
 		return opts, fmt.Errorf("--workers must be between 1 and 32")
+	}
+	opts.HistoryLimit, err = cmd.Flags().GetInt("history-limit")
+	if err != nil {
+		return opts, err
+	}
+	if opts.HistoryLimit < 0 {
+		return opts, fmt.Errorf("--history-limit cannot be negative")
 	}
 	compact, err := jiraHistoryOptions(cmd, started)
 	if err != nil {

@@ -525,9 +525,21 @@ indépendantes ``--changes-*``/``--comments-since/until`` ne sont pas acceptées
 
 La recherche conserve les candidats mis à jour depuis la borne basse, y compris
 après ``until``, puis filtre leurs événements sur la période. Les candidats sans
-preuve datée sont signalés. Les changements et commentaires sont récupérés sur
-toutes leurs pages, dans la limite de 100 pages par source et par ticket ; une
-erreur requise annule les autres récupérations et échoue sans document partiel.
+preuve datée sont signalés.
+
+``--history-limit`` fixe un plafond par ticket et par source (1 000 entrées par
+défaut). Dès la première page, la commande compare le total visible sur toute
+la vie du ticket au plafond, avant le filtrage par date. Si le journal des
+modifications ou les commentaires dépassent ce plafond, les deux historiques
+du ticket sont écartés. Les champs courants et la date de création restent
+disponibles. Le rapport signale les compteurs incomplets et les tickets concernés
+(``history_limit_exceeded``, ``history_skipped`` et ``skipped_histories`` en JSON).
+
+``--history-limit 0`` désactive le plafond en nombre d'entrées. La limite de
+100 pages par source et par ticket reste applicable et produit le même
+avertissement. Les autres erreurs de collecte obligatoire, y compris un échec
+de la recherche des candidats, interrompent toujours la commande sans rapport
+partiel.
 
 La sortie est déterministe. Les statuts courants sont comptés séparément des
 créations, transitions et commentaires nouveaux/édités, avec des unités explicites.

@@ -15,10 +15,11 @@ import (
 
 // Client handles Jira API requests
 type Client struct {
-	httpClient  *http.Client
-	baseURL     string
-	credentials *models.Credentials
-	ctx         context.Context
+	httpClient   *http.Client
+	baseURL      string
+	credentials  *models.Credentials
+	ctx          context.Context
+	historyLimit int
 }
 
 // DownloadAttachment downloads a Jira-hosted attachment without exposing credentials.

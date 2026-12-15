@@ -44,9 +44,13 @@ func RenderJiraActivityMarkdown(result *JiraExport) (string, error) {
 	} {
 		fmt.Fprintf(&output, "- %s: %d %s\n", item.label, item.value.Count, item.value.Unit)
 	}
-	output.WriteString("\nCounts use all matching sources before comment limits. A comment can be both new and edited in the period.\n")
-	if result.OutputTruncated {
-		output.WriteString("\nOutput contains requested excerpts; source retrieval is complete within the documented selection.\n")
+	if summary.SkippedHistories.Count > 0 {
+		fmt.Fprintf(&output, "\nTransition and comment counts are incomplete. Skipped histories: %d.\n", summary.SkippedHistories.Count)
+	} else {
+		output.WriteString("\nCounts use all matching sources before comment limits. A comment can be both new and edited in the period.\n")
+		if result.OutputTruncated {
+			output.WriteString("\nOutput contains requested excerpts; source retrieval is complete within the documented selection.\n")
+		}
 	}
 	for _, warning := range result.Warnings {
 		key := ""
@@ -129,7 +133,9 @@ func appendActivityIssue(output *strings.Builder, issue JiraExportIssue) {
 		for _, event := range issue.Activity.Events {
 			fmt.Fprintf(output, "- %s %s [%s]\n", event.At.Format(time.RFC3339Nano), event.Kind, event.SourceID)
 		}
-		if len(issue.Activity.Events) == 0 {
+		if issue.Activity.HistorySkipped {
+			output.WriteString("- Changes and comments skipped due to history limit.\n")
+		} else if len(issue.Activity.Events) == 0 {
 			output.WriteString("- No dated evidence found in the visible sources for this period.\n")
 		}
 	}
