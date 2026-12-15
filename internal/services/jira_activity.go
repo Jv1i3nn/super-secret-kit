@@ -256,6 +256,7 @@ func collectActivityIssue(ctx context.Context, client *jira.Client, workspace st
 		}
 		issue.Activity = activityEvidence(*issue, jiraIssueHistory{Changes: &JiraExportChanges{}, Comments: &JiraExportComments{}}, opts.Period)
 		issue.Activity.HistorySkipped = true
+		issue.Comments = nil // Discard the embedded subset from the issue response.
 		result.OutputTruncated = true
 		result.Warnings = append(result.Warnings, JiraExportWarning{Code: "history_limit_exceeded", IssueKey: &issue.Key, Message: limit.Error() + ". Changes and comments omitted."})
 		return result, nil
