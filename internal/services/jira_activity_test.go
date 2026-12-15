@@ -110,7 +110,7 @@ func (f *activityHTTPFixture) serve(t *testing.T) *httptest.Server {
 			case "1":
 				fmt.Fprint(w, `{"id":"1","key":"EX-1","fields":{"summary":"Reopened","description":"First 🦊\nSecond line","created":"2026-10-25T00:00:00Z","updated":"2026-10-29T10:00:00Z","status":{"id":"open","name":"Open","statusCategory":{"id":2,"key":"new","name":"To Do"}},"resolution":null,"parent":{"id":"9","key":"EX-9"},"subtasks":[],"issuelinks":[],"comment":{"comments":[{"id":"embedded","body":"Wrong subset"}]}}}`)
 			case "2":
-				fmt.Fprint(w, `{"id":"2","key":"EX-2","fields":{"summary":"Candidate only","created":"2020-01-01T00:00:00Z","updated":"2026-10-29T10:00:00Z","status":{"id":"done","name":"Cancelled","statusCategory":{"id":3,"key":"done","name":"Done"}},"resolution":{"id":"cancelled","name":"Cancelled"}}}`)
+				fmt.Fprint(w, `{"id":"2","key":"EX-2","fields":{"summary":"Candidate only","comment":{"comments":[{"id":"embedded-2","body":"Skipped comment","created":"2026-10-25T00:15:00Z","updated":"2026-10-25T00:15:00Z"}]},"created":"2020-01-01T00:00:00Z","updated":"2026-10-29T10:00:00Z","status":{"id":"done","name":"Cancelled","statusCategory":{"id":3,"key":"done","name":"Done"}},"resolution":{"id":"cancelled","name":"Cancelled"}}}`)
 			case "3":
 				fmt.Fprint(w, `{"id":"3","key":"EX-0","fields":{"summary":"Unknown dates"}}`)
 			default:
@@ -351,7 +351,17 @@ func TestActivityOversizedHistory(t *testing.T) {
 			if fixture.pages.Load() != tc.pages || result.Activity.Summary.SkippedHistories.Count != 1 || !result.Issues[1].Activity.HistorySkipped || result.IssueCount != 3 || result.Activity.Summary.StatusTransitionEvents.Count != 4 || result.Activity.Summary.IssuesWithoutDetailedEvidence.Count != 1 {
 				t.Fatalf("pages=%d issues=%d summary=%+v", fixture.pages.Load(), result.IssueCount, result.Activity.Summary)
 			}
+			encoded, err := json.Marshal(result.Issues[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Contains(encoded, []byte(`"comments":null`)) {
+				t.Error("skipped issue retained comments in JSON")
+			}
 			md, err := RenderJiraActivityMarkdown(result)
+			if strings.Contains(md, "Skipped comment") {
+				t.Error("skipped issue retained comments in Markdown")
+			}
 			if err != nil || !strings.Contains(md, "[history_limit_exceeded]: EX-2") || !strings.Contains(md, "10001") || !strings.Contains(md, "incomplete") {
 				t.Fatalf("missing warning: %v %s", err, md)
 			}
