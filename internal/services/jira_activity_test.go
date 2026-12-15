@@ -58,6 +58,8 @@ type activityTestGate struct {
 }
 
 type activityHTTPFixture struct {
+	oversized   string
+	pages       atomic.Int32
 	gate        atomic.Pointer[activityTestGate]
 	active      atomic.Int32
 	peak        atomic.Int32
@@ -115,6 +117,16 @@ func (f *activityHTTPFixture) serve(t *testing.T) *httptest.Server {
 				t.Errorf("unexpected immutable ID %q", id)
 				w.WriteHeader(404)
 			}
+			return
+		}
+		if id == "EX-2" && parts[1] == f.oversized {
+			f.pages.Add(1)
+			offset := r.URL.Query().Get("startAt")
+			field := "values"
+			if f.oversized == "comment" {
+				field = "comments"
+			}
+			fmt.Fprintf(w, `{"startAt":%s,"total":10001,"%s":[{"id":"item-%s"}]}`, offset, field, offset)
 			return
 		}
 		switch parts[1] {
@@ -318,5 +330,31 @@ func TestActivityFailureCancelsOtherWorkers(t *testing.T) {
 	case <-canceled:
 	case <-time.After(time.Second):
 		t.Fatal("outstanding request not canceled")
+	}
+}
+
+func TestActivityOversizedHistory(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		limit  int
+		pages  int32
+	}{{"changelog", 5, 1}, {"comment", 5, 1}, {"changelog", 0, 100}} {
+		t.Run(fmt.Sprintf("%s-%d", tc.source, tc.limit), func(t *testing.T) {
+			fixture := &activityHTTPFixture{oversized: tc.source}
+			server := fixture.serve(t)
+			defer server.Close()
+			client := jira.NewClient(server.URL, &models.Credentials{})
+			result, err := NewJiraActivityService(client).Generate(context.Background(), "team", JiraActivityOptions{Period: activityPeriod(t), Workers: 2, HistoryLimit: tc.limit}, time.Time{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if fixture.pages.Load() != tc.pages || result.Activity.Summary.SkippedHistories.Count != 1 || !result.Issues[1].Activity.HistorySkipped || result.IssueCount != 3 || result.Activity.Summary.StatusTransitionEvents.Count != 4 || result.Activity.Summary.IssuesWithoutDetailedEvidence.Count != 1 {
+				t.Fatalf("pages=%d issues=%d summary=%+v", fixture.pages.Load(), result.IssueCount, result.Activity.Summary)
+			}
+			md, err := RenderJiraActivityMarkdown(result)
+			if err != nil || !strings.Contains(md, "[history_limit_exceeded]: EX-2") || !strings.Contains(md, "10001") || !strings.Contains(md, "incomplete") {
+				t.Fatalf("missing warning: %v %s", err, md)
+			}
+		})
 	}
 }

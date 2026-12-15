@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -16,6 +17,7 @@ import (
 type JiraActivityOptions struct {
 	Period             *JiraPeriod
 	Workers            int
+	HistoryLimit       int
 	DescriptionLines   int
 	CommentsLimit      int
 	CommentChars       int
@@ -32,7 +34,7 @@ func (o JiraActivityOptions) validate() error {
 	if o.Workers < 1 || o.Workers > 32 {
 		return fmt.Errorf("workers must be between 1 and 32")
 	}
-	if o.DescriptionLines < 0 || o.CommentChars < 0 || o.CommentsLimit < 0 {
+	if o.HistoryLimit < 0 || o.DescriptionLines < 0 || o.CommentChars < 0 || o.CommentsLimit < 0 {
 		return fmt.Errorf("activity output limits cannot be negative")
 	}
 	return nil
@@ -50,6 +52,7 @@ type JiraActivityStatusCount struct {
 }
 
 type JiraActivitySummary struct {
+	SkippedHistories              JiraActivityCount         `json:"skipped_histories"`
 	CurrentStatuses               []JiraActivityStatusCount `json:"current_status_counts"`
 	CreatedIssues                 JiraActivityCount         `json:"created_issues"`
 	IssuesWithStatusChanges       JiraActivityCount         `json:"issues_with_status_changes"`
@@ -61,6 +64,7 @@ type JiraActivitySummary struct {
 }
 
 type JiraExportActivity struct {
+	HistoryLimit              int                 `json:"history_limit"`
 	Period                    *JiraPeriod         `json:"period"`
 	CandidateLowerBoundMillis int64               `json:"candidate_lower_bound_millis"`
 	DateEncoding              string              `json:"date_encoding"`
@@ -86,6 +90,7 @@ type JiraActivityEvent struct {
 }
 
 type JiraIssueActivity struct {
+	HistorySkipped         bool                `json:"history_skipped"`
 	CreatedInPeriod        *bool               `json:"created_in_period"`
 	HasDetailedEvidence    bool                `json:"has_detailed_evidence"`
 	StatusTransitionEvents int                 `json:"status_transition_events"`
@@ -151,9 +156,9 @@ func (s *JiraActivityService) Generate(ctx context.Context, workspace string, op
 	}
 	result.Ordering = "current update timestamp descending (unknown last), key ascending, issue ID ascending"
 	result.Activity = &JiraExportActivity{
-		Period: opts.Period, CandidateLowerBoundMillis: opts.Period.Since.UnixMilli(), DateEncoding: "unquoted Unix epoch milliseconds; lower bound rounded down to a millisecond",
+		HistoryLimit: opts.HistoryLimit, Period: opts.Period, CandidateLowerBoundMillis: opts.Period.Since.UnixMilli(), DateEncoding: "unquoted Unix epoch milliseconds; lower bound rounded down to a millisecond",
 		SelectionSemantics: "All visible issues returned by the lower-bound updated search are retained, with no upper updated bound. Creation, changelog and comment events are filtered by since <= timestamp < until.",
-		CompletenessScope:  "Complete candidate pages and visible changelog/comment APIs within operational page limits; deleted or restricted data and intermediate comment edits cannot be recovered.",
+		CompletenessScope:  "All candidates, excluding histories flagged as skipped from transition and comment counts; deleted or restricted data and intermediate comment edits cannot be recovered.",
 		CurrentFields:      "collection time; not a historical or transactional snapshot",
 		EventOrdering:      "timestamp ascending, source ID ascending; comment details select newest qualifying activity before output limits",
 		Workers:            opts.Workers, DescriptionLines: opts.DescriptionLines, CommentsLimit: opts.CommentsLimit, CommentChars: opts.CommentChars, IncludeDevelopment: opts.IncludeDevelopment,
@@ -236,22 +241,30 @@ func collectActivityIssue(ctx context.Context, client *jira.Client, workspace st
 	if err != nil {
 		return nil, err
 	}
-	service := NewBriefingService(client)
-	fullOptions := TicketInspectionOptions{ChangesPeriod: opts.Period, CommentsPeriod: opts.Period}
-	histories, err := service.inspectionHistory(ctx, []jira.Ticket{*ticket}, fullOptions)
-	if err != nil {
-		return nil, err
-	}
-	history := histories[ticket.Key]
 	issue := &result.Issues[0]
-	issue.Activity = activityEvidence(*issue, history, opts.Period)
-	limitExportComments(history.Comments, &opts.CommentsLimit)
-	compactComments(history.Comments, opts.CommentChars)
-	applyInspectionHistory(result, histories)
 	applyInspectionCompact(result, TicketInspectionOptions{DescriptionLines: opts.DescriptionLines})
 	if opts.IncludeDevelopment {
 		issue.Development = normalizeActivityDevelopment(ticket.Fields[jira.FieldDevelopmentInfo])
 	}
+	service := NewBriefingService(client.WithHistoryLimit(opts.HistoryLimit))
+	fullOptions := TicketInspectionOptions{ChangesPeriod: opts.Period, CommentsPeriod: opts.Period}
+	histories, err := service.inspectionHistory(ctx, []jira.Ticket{*ticket}, fullOptions)
+	if err != nil {
+		var limit *jira.HistoryLimitError
+		if !errors.As(err, &limit) {
+			return nil, err
+		}
+		issue.Activity = activityEvidence(*issue, jiraIssueHistory{Changes: &JiraExportChanges{}, Comments: &JiraExportComments{}}, opts.Period)
+		issue.Activity.HistorySkipped = true
+		result.OutputTruncated = true
+		result.Warnings = append(result.Warnings, JiraExportWarning{Code: "history_limit_exceeded", IssueKey: &issue.Key, Message: limit.Error() + ". Changes and comments omitted."})
+		return result, nil
+	}
+	history := histories[ticket.Key]
+	issue.Activity = activityEvidence(*issue, history, opts.Period)
+	limitExportComments(history.Comments, &opts.CommentsLimit)
+	compactComments(history.Comments, opts.CommentChars)
+	applyInspectionHistory(result, histories)
 	if !issue.Activity.HasDetailedEvidence {
 		result.Warnings = append(result.Warnings, JiraExportWarning{Code: "no_dated_activity_evidence", IssueKey: &issue.Key, Message: "Candidate selection matched, but the visible sources expose no dated activity evidence in the requested period."})
 	}
@@ -319,7 +332,7 @@ func activityIssueLess(left, right JiraExportIssue) bool {
 
 func summarizeActivity(issues []JiraExportIssue) JiraActivitySummary {
 	summary := JiraActivitySummary{
-		CurrentStatuses: make([]JiraActivityStatusCount, 0), CreatedIssues: JiraActivityCount{Unit: "issues"}, IssuesWithStatusChanges: JiraActivityCount{Unit: "issues"},
+		SkippedHistories: JiraActivityCount{Unit: "issues"}, CurrentStatuses: make([]JiraActivityStatusCount, 0), CreatedIssues: JiraActivityCount{Unit: "issues"}, IssuesWithStatusChanges: JiraActivityCount{Unit: "issues"},
 		StatusTransitionEvents: JiraActivityCount{Unit: "events"}, NewComments: JiraActivityCount{Unit: "comments"}, EditedComments: JiraActivityCount{Unit: "comments"},
 		UnknownCreationDates: JiraActivityCount{Unit: "issues"}, IssuesWithoutDetailedEvidence: JiraActivityCount{Unit: "issues"},
 	}
@@ -337,7 +350,9 @@ func summarizeActivity(issues []JiraExportIssue) JiraActivitySummary {
 		summary.StatusTransitionEvents.Count += activity.StatusTransitionEvents
 		summary.NewComments.Count += activity.NewComments
 		summary.EditedComments.Count += activity.EditedComments
-		if !activity.HasDetailedEvidence {
+		if activity.HistorySkipped {
+			summary.SkippedHistories.Count++
+		} else if !activity.HasDetailedEvidence {
 			summary.IssuesWithoutDetailedEvidence.Count++
 		}
 		// Group exact observed native status values, including unknown status as null.
