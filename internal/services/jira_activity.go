@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 )
 
 type JiraActivityOptions struct {
+	Projects           []string
 	Period             *JiraPeriod
 	Workers            int
 	HistoryLimit       int
@@ -118,16 +120,43 @@ func (s *JiraActivityService) SetVerbose(enabled bool, output io.Writer) {
 	s.output = output
 }
 
+var activityProjectKey = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9]*$`)
+
+func NormalizeActivityProjects(projects []string) ([]string, error) {
+	var keys []string
+	seen := make(map[string]bool)
+	for _, raw := range projects {
+		key := strings.TrimSpace(raw)
+		if !activityProjectKey.MatchString(key) {
+			return nil, fmt.Errorf("invalid Jira project key %q: expected a letter followed by letters or digits", raw)
+		}
+		key = strings.ToUpper(key)
+		if !seen[key] {
+			keys = append(keys, key)
+			seen[key] = true
+		}
+	}
+	return keys, nil
+}
+
 // ActivityCandidateJQL uses absolute milliseconds, floored to preserve fractional bounds.
 // An upper update bound would lose issues edited after a qualifying historical event.
-func ActivityCandidateJQL(period *JiraPeriod) (string, error) {
+func ActivityCandidateJQL(period *JiraPeriod, projects ...string) (string, error) {
 	if period == nil {
 		return "", fmt.Errorf("activity requires a reporting period")
 	}
 	if err := period.validate(); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("updated >= %d ORDER BY updated DESC, key ASC", period.Since.UnixMilli()), nil
+	keys, err := NormalizeActivityProjects(projects)
+	if err != nil {
+		return "", err
+	}
+	query := fmt.Sprintf("updated >= %d", period.Since.UnixMilli())
+	if len(keys) > 0 {
+		query += ` AND project IN ("` + strings.Join(keys, `", "`) + `")`
+	}
+	return query + " ORDER BY updated DESC, key ASC", nil
 }
 
 func (s *JiraActivityService) Generate(ctx context.Context, workspace string, opts JiraActivityOptions, started time.Time) (*JiraExport, error) {
@@ -140,7 +169,7 @@ func (s *JiraActivityService) Generate(ctx context.Context, workspace string, op
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	client := s.client.WithContext(ctx)
-	jql, err := ActivityCandidateJQL(opts.Period)
+	jql, err := ActivityCandidateJQL(opts.Period, opts.Projects...)
 	if err != nil {
 		return nil, err
 	}

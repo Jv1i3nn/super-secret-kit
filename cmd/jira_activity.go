@@ -17,6 +17,7 @@ func newJiraActivityCommand() *cobra.Command {
 	addJiraCompactFlags(command)
 	command.Flags().String("since", "", "reporting period start, RFC 3339 with timezone (required; inclusive)")
 	command.Flags().String("until", "", "reporting period end, RFC 3339 with timezone (exclusive; default: command start)")
+	command.Flags().String("projects", "", "comma-separated Jira project keys (e.g. DEMO,TEST; default: all projects)")
 	command.Flags().String("format", "markdown", "output format (markdown, json)")
 	command.Flags().Int("history-limit", 200, "skip issue history above this lifetime record count per source (0 disables the record limit)")
 	command.Flags().Int("workers", 6, "maximum concurrent issue retrievals (1-32)")
@@ -44,6 +45,16 @@ func jiraActivityOptions(cmd *cobra.Command, started time.Time) (services.JiraAc
 	opts.Period, err = services.ParseJiraPeriod(since, until, started)
 	if err != nil {
 		return opts, fmt.Errorf("--since/--until: %w", err)
+	}
+	if cmd.Flags().Changed("projects") {
+		raw, flagErr := cmd.Flags().GetString("projects")
+		if flagErr != nil {
+			return opts, flagErr
+		}
+		opts.Projects, err = services.NormalizeActivityProjects(strings.Split(raw, ","))
+		if err != nil {
+			return opts, fmt.Errorf("--projects: %w", err)
+		}
 	}
 	opts.Workers, err = cmd.Flags().GetInt("workers")
 	if err != nil {

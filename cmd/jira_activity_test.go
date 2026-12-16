@@ -59,6 +59,35 @@ func TestJiraActivityValidationBeforeSetup(t *testing.T) {
 	}
 }
 
+func TestJiraActivityProjects(t *testing.T) {
+	const since = "2026-10-25T00:00:00Z"
+	started := time.Date(2026, 10, 26, 0, 0, 0, 0, time.UTC)
+	for _, raw := range []string{"", " ", "DEMO,", "DEMO, ,TEST", "1DEMO", "DEMO-1", "DEMO OR id=1", `DEMO")`} {
+		command := activityTestCommand(t, "--since", since, "--projects", raw)
+		if _, err := jiraActivityOptions(command, started); err == nil || !strings.Contains(err.Error(), "--projects") {
+			t.Fatalf("projects %q: %v", raw, err)
+		}
+	}
+
+	want := fmt.Sprintf(`updated >= %d AND project IN ("DEMO", "TEST", "A2") ORDER BY updated DESC, key ASC`, started.Add(-24*time.Hour).UnixMilli())
+	setupJiraOutputTest(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/rest/api/3/search/jql" || r.URL.Query().Get("jql") != want {
+			t.Errorf("unexpected request %s", r.URL)
+		}
+		fmt.Fprint(w, `{"issues":[],"isLast":true}`)
+	})
+	command := activityTestCommand(t, "--since", since, "--until", started.Format(time.RFC3339), "--projects", " demo, Test ,DEMO,a2", "--format", "json")
+	var output strings.Builder
+	command.SetOut(&output)
+	if err := runJiraActivity(command, nil); err != nil {
+		t.Fatal(err)
+	}
+	var result services.JiraExport
+	if err := json.Unmarshal([]byte(output.String()), &result); err != nil || result.JQL == nil || *result.JQL != want || result.IssueCount != 0 {
+		t.Fatalf("unexpected filtered export %s (%v)", output.String(), err)
+	}
+}
+
 func TestJiraActivityJSONAndDefaultMarkdown(t *testing.T) {
 	setupJiraOutputTest(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {

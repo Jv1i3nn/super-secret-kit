@@ -512,6 +512,9 @@ courants, changements et commentaires datés. La sortie par défaut est en Markd
    # Activité depuis une date, en Markdown
    ssk jira activity --since 2026-11-01T00:00:00Z
 
+   # Activité des projets DEMO et TEST
+   ssk jira activity --since 2026-11-01T00:00:00Z --projects DEMO,TEST
+
    # Export JSON compact sur une période
    ssk jira activity --since 2026-10-21T10:00:00Z --until 2026-10-28T11:00:00Z \
      --format json --workers 6 --description-lines 10 --comments-limit 5 \
@@ -522,6 +525,14 @@ le début de la commande s'il est omis. ``--workers`` accepte 1 à 32 récupéra
 simultanées (6 par défaut). Les contrôles de volume d'``inspect`` sont aussi
 disponibles. Toutes les sources utilisent cette même période ; les bornes
 indépendantes ``--changes-*``/``--comments-since/until`` ne sont pas acceptées.
+
+``--projects`` limite la recherche JQL aux projets indiqués avant de récupérer
+les historiques, les commentaires et les données de développement. Sans cette
+option, la recherche couvre tous les projets accessibles. Séparez les clés par
+des virgules. Chaque clé doit commencer par une lettre ASCII et contenir
+uniquement des lettres ASCII et des chiffres. Les espaces autour des clés et
+les doublons sont ignorés, les clés sont converties en majuscules et les
+entrées vides sont refusées.
 
 La recherche conserve les candidats mis à jour depuis la borne basse, y compris
 après ``until``, puis filtre leurs événements sur la période. Les candidats sans
