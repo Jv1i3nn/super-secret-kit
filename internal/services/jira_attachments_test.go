@@ -30,7 +30,7 @@ func (d fakeAttachmentDownloader) DownloadAttachment(sourceURL, destination stri
 func TestDownloadJiraAttachmentsDownloadsAndAnnotatesEmbeddedMedia(t *testing.T) {
 	directory := t.TempDir()
 	tickets := []jira.Ticket{{
-		Key: "SP-1997",
+		Key: "EX-123",
 		Fields: map[string]interface{}{
 			"attachment": []interface{}{
 				map[string]interface{}{
@@ -66,17 +66,17 @@ func TestDownloadJiraAttachmentsDownloadsAndAnnotatesEmbeddedMedia(t *testing.T)
 		},
 	}}
 
-	artifacts := downloadJiraAttachments(context.Background(), tickets, directory, fakeAttachmentDownloader{})["SP-1997"]
+	artifacts := downloadJiraAttachments(context.Background(), tickets, directory, fakeAttachmentDownloader{})["EX-123"]
 	if len(artifacts) != 2 {
 		t.Fatalf("artifact count = %d, want 2", len(artifacts))
 	}
-	if artifacts[0].LocalPath != filepath.Join(directory, "SP-1997_image-id_image.png") {
+	if artifacts[0].LocalPath != filepath.Join(directory, "EX-123_image-id_image.png") {
 		t.Fatalf("local path = %q", artifacts[0].LocalPath)
 	}
 	if got := strings.Join(artifacts[0].ReferencedIn, ","); got != "description,comments" {
 		t.Fatalf("references = %q", got)
 	}
-	if artifacts[1].LocalPath != filepath.Join(directory, "SP-1997_log-id_logs.gz") {
+	if artifacts[1].LocalPath != filepath.Join(directory, "EX-123_log-id_logs.gz") {
 		t.Fatalf("sanitized path = %q", artifacts[1].LocalPath)
 	}
 
@@ -88,7 +88,7 @@ func TestDownloadJiraAttachmentsDownloadsAndAnnotatesEmbeddedMedia(t *testing.T)
 		"Source URL: https://jira.example/rest/api/3/attachment/content/image-id",
 		"Referenced in: description",
 		"Referenced in: comments",
-		"Local file: " + filepath.Join(directory, "SP-1997_image-id_image.png"),
+		"Local file: " + filepath.Join(directory, "EX-123_image-id_image.png"),
 	} {
 		if !strings.Contains(output.String(), expected) {
 			t.Fatalf("output missing %q:\n%s", expected, output.String())
@@ -102,7 +102,7 @@ func TestDownloadJiraAttachmentsDownloadsAndAnnotatesEmbeddedMedia(t *testing.T)
 func TestDownloadJiraAttachmentsKeepsInspectionAvailableOnFailure(t *testing.T) {
 	directory := t.TempDir()
 	tickets := []jira.Ticket{{
-		Key: "SP-1997",
+		Key: "EX-123",
 		Fields: map[string]interface{}{
 			"attachment": []interface{}{map[string]interface{}{
 				"filename": "failed.txt",
@@ -115,7 +115,7 @@ func TestDownloadJiraAttachmentsKeepsInspectionAvailableOnFailure(t *testing.T) 
 		failWithURL: true,
 	})
 	var output strings.Builder
-	appendDownloadedAttachments(&output, artifacts["SP-1997"])
+	appendDownloadedAttachments(&output, artifacts["EX-123"])
 	if !strings.Contains(output.String(), "Download error: request failed for https://jira.example/content/failed") {
 		t.Fatalf("missing download error:\n%s", output.String())
 	}

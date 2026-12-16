@@ -58,6 +58,7 @@ type activityTestGate struct {
 }
 
 type activityHTTPFixture struct {
+	wantJQL     string
 	oversized   string
 	pages       atomic.Int32
 	gate        atomic.Pointer[activityTestGate]
@@ -70,6 +71,9 @@ func (f *activityHTTPFixture) serve(t *testing.T) *httptest.Server {
 	t.Helper()
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/rest/api/3/search/jql" {
+			if f.wantJQL != "" && r.URL.Query().Get("jql") != f.wantJQL {
+				t.Errorf("missing project filter: %s", r.URL)
+			}
 			if strings.Contains(r.URL.Query().Get("jql"), "<") || r.URL.Query().Get("fields") != "id,key,updated" {
 				t.Errorf("unexpected candidate query: %s", r.URL)
 			}
@@ -253,10 +257,11 @@ func TestActivityCountsBeforeLimitsAndDeterministicWorkers(t *testing.T) {
 }
 
 func TestActivityDevelopmentIsOptionalAndSanitized(t *testing.T) {
-	fixture := &activityHTTPFixture{}
+	period := activityPeriod(t)
+	fixture := &activityHTTPFixture{wantJQL: fmt.Sprintf(`updated >= %d AND project IN ("EX", "OLD") ORDER BY updated DESC, key ASC`, period.Since.UnixMilli())}
 	server := fixture.serve(t)
 	defer server.Close()
-	result, err := NewJiraActivityService(jira.NewClient(server.URL, &models.Credentials{})).Generate(context.Background(), "team", JiraActivityOptions{Period: activityPeriod(t), Workers: 2, IncludeDevelopment: true}, time.Now())
+	result, err := NewJiraActivityService(jira.NewClient(server.URL, &models.Credentials{})).Generate(context.Background(), "team", JiraActivityOptions{Period: period, Projects: []string{"EX", "OLD"}, Workers: 2, IncludeDevelopment: true}, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
