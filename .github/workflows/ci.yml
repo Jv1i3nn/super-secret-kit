@@ -30,12 +30,8 @@ jobs:
           version: v2.14.0
 
   checks:
-    name: Tests and build (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: Tests and build (ubuntu-latest)
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -57,6 +53,10 @@ jobs:
       - name: Build the CLI
         if: github.event_name == 'workflow_dispatch'
         run: make VERSION=ci build
+      - name: Cross-compile the CLI for macOS
+        run: |
+          GOOS=darwin GOARCH=amd64 make VERSION=ci BUILD_DIR=bin/darwin-amd64 build
+          GOOS=darwin GOARCH=arm64 make VERSION=ci BUILD_DIR=bin/darwin-arm64 build
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         with:

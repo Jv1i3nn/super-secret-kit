@@ -68,6 +68,11 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Run native tests with race detection
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./...
+
       - name: Build macOS packages
         run: make VERSION="${{ steps.tag.outputs.tag }}" build-pkg build-pkg-arm64 build-pkg-universal
 
