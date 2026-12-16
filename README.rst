@@ -848,15 +848,16 @@ Exécuter les benchmarks :
 Intégration continue
 --------------------
 
-Le workflow ``.github/workflows/ci.yml`` se déclenche à chaque push de branche, sur les pull requests et manuellement depuis GitHub Actions.
+Le workflow ``.github/workflows/ci.yml`` se déclenche à chaque push sur ``main``, sur les pull requests et manuellement depuis GitHub Actions.
 
 Il vérifie :
 
 - Le formatage et le lint avec golangci-lint v2.14.0 et ``.golangci.yml``
 - La cohérence et l’intégrité des dépendances Go
 - ``go vet``
-- Les tests avec détection des courses concurrentes et couverture sur Linux et macOS
-- La compilation du binaire sur Linux et macOS
+- Les tests avec détection des courses concurrentes et couverture sur Linux
+- La compilation croisée depuis Linux pour macOS Intel et Apple Silicon
+- La compilation native du binaire Linux lors d’un déclenchement manuel
 
 Les rapports de couverture sont disponibles dans les artefacts GitHub Actions pendant 7 jours. La version de Go utilisée est celle de ``go.mod``.
 
@@ -867,16 +868,18 @@ Pour reproduire les contrôles localement :
    make lint
    go mod verify
    go mod tidy -diff
-   make vet
+   go vet ./...
    go test -race -count=1 -coverprofile=coverage.out ./...
    make VERSION=ci build
+   GOOS=darwin GOARCH=amd64 make VERSION=ci BUILD_DIR=bin/darwin-amd64 build
+   GOOS=darwin GOARCH=arm64 make VERSION=ci BUILD_DIR=bin/darwin-arm64 build
 
 Release
 -------
 
 Les releases sont automatisées par GitHub Actions via ``.github/workflows/release.yml``.
 
-Le workflow se déclenche lors du push d’un tag ``X.Y.Z`` (sans préfixe ``v``) ou manuellement depuis GitHub Actions en indiquant un tag existant. Le nom du tag est la version transmise aux builds ; un tag d'un autre format fait échouer le workflow. Il construit les packages Debian et macOS, génère un badge de version SVG, puis crée la GitHub Release avec les artefacts attachés.
+Le workflow se déclenche lors du push d’un tag ``X.Y.Z`` (sans préfixe ``v``) ou manuellement depuis GitHub Actions en indiquant un tag existant. Le nom du tag est la version transmise aux builds ; un tag d'un autre format fait échouer le workflow. Il construit les packages Debian sur Linux. Sur macOS, il exécute les tests natifs avec détection des courses concurrentes avant de construire les installateurs. Il génère ensuite un badge de version SVG et crée la GitHub Release avec les artefacts attachés.
 
 Publier une release :
 
