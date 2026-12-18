@@ -104,7 +104,7 @@ func (c *Client) GetEvents(start, end time.Time) (*EventsResponse, error) {
 	if err := json.Unmarshal(body, &events); err != nil {
 		return nil, fmt.Errorf("failed to decode events response: %w", err)
 	}
-	if events.Status != "SUCCESS" {
+	if events.Status != "SUCCESS" && events.Status != "INFO" {
 		return nil, fmt.Errorf("failed to get events: %s", string(body))
 	}
 	return &events, nil
@@ -136,43 +136,56 @@ func (s *Service) GetAbsences(start, end time.Time) (absences []Absence, unknown
 func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence, []string) {
 	type key struct{ date, reason string }
 	byDay := map[key]*Absence{}
+	cancelled := map[key]bool{}
 	unknownSet := map[string]bool{}
-
-	add := func(e event, status string) {
-		reason := strings.TrimPrefix(e.Data, "reason_")
-		if !leaveReasons[reason] {
-			if reason != "" && !strings.HasPrefix(reason, "01.TW") && !strings.HasSuffix(reason, ".JF") {
-				unknownSet[fmt.Sprintf("%s (%s)", reason, events.Content.Datas[e.Data].Title)] = true
+	holidays := frenchHolidays(start.Year(), end.Year())
+	for _, person := range events.Content.Persons {
+		for _, e := range person.Events.Abs {
+			if strings.HasSuffix(e.Data, ".JF") {
+				holidays[e.Period.StartDate] = true
 			}
+		}
+	}
+
+	add := func(e event, status string, fromRequest bool) {
+		reason := strings.TrimPrefix(e.Data, "reason_")
+		if reason == "" || strings.HasPrefix(reason, "01.TW") || strings.HasSuffix(reason, ".JF") {
 			return
 		}
-		if !liveStatuses[status] {
-			return
-		}
-		for _, day := range expandPeriod(e.Period, start, end) {
+		live := liveStatuses[status]
+		for _, day := range expandPeriod(e.Period, start, end, holidays) {
 			k := key{day.Date, reason}
-			if prev, ok := byDay[k]; ok {
+			switch {
+			case !leaveReasons[reason]:
+				if live {
+					unknownSet[fmt.Sprintf("%s (%s)", reason, events.Content.Datas[e.Data].Title)] = true
+				}
+			case !live:
+				// A refused or cancelled request also hides the absence it had recorded.
+				cancelled[k] = true
+			case byDay[k] != nil:
 				// The same leave is listed as a request and as an absence, or two
 				// half-days of the same reason fall on one date.
-				if prev.Unit != day.Unit {
-					prev.Unit = "D"
+				if byDay[k].Unit != day.Unit {
+					byDay[k].Unit = "D"
 				}
-				continue
+			case !fromRequest && cancelled[k]:
+			default:
+				day.Reason = reason
+				day.Title = events.Content.Datas[e.Data].Title
+				day.Status = status
+				byDay[k] = &day
 			}
-			day.Reason = reason
-			day.Title = events.Content.Datas[e.Data].Title
-			day.Status = status
-			byDay[k] = &day
 		}
 	}
 
 	for _, person := range events.Content.Persons {
 		// Requests first: they carry the status; recorded absences are accepted ones.
 		for _, e := range person.Events.Req {
-			add(e, e.Status)
+			add(e, e.Status, true)
 		}
 		for _, e := range person.Events.Abs {
-			add(e, "ACCEPTED")
+			add(e, "ACCEPTED", false)
 		}
 	}
 
@@ -195,10 +208,9 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 	return absences, unknown
 }
 
-// expandPeriod turns a period into one Absence per weekday inside [start, end].
-// su and eu are the period bounds, as when a request is created: su "A" starts
-// at noon, eu "M" ends at noon. A single day is a half-day only when both say so.
-func expandPeriod(p eventPeriod, start, end time.Time) []Absence {
+// expandPeriod turns a period into one Absence per working day inside [start, end]:
+// weekends and holidays (YYYY-MM-DD) are skipped, as Horoquartz does not charge them.
+func expandPeriod(p eventPeriod, start, end time.Time, holidays map[string]bool) []Absence {
 	first, err := time.Parse(dateLayout, p.StartDate)
 	if err != nil {
 		return nil
@@ -212,29 +224,71 @@ func expandPeriod(p eventPeriod, start, end time.Time) []Absence {
 
 	var days []Absence
 	for d := first; !d.After(last); d = d.AddDate(0, 0, 1) {
-		if d.Before(start) || d.After(end) || d.Weekday() == time.Saturday || d.Weekday() == time.Sunday {
+		date := d.Format(dateLayout)
+		if d.Before(start) || d.After(end) || d.Weekday() == time.Saturday || d.Weekday() == time.Sunday || holidays[date] {
 			continue
 		}
-		days = append(days, Absence{Date: d.Format(dateLayout), Unit: dayUnit(p, d.Equal(first), d.Equal(last))})
+		days = append(days, Absence{Date: date, Unit: dayUnit(p, d.Equal(first), d.Equal(last))})
 	}
 	return days
 }
 
+// dayUnit reads su and eu as period bounds, as the request command writes them:
+// su "A" starts at noon, eu "M" ends at noon. A single day recorded with su only
+// (e.g. an afternoon) keeps su.
 func dayUnit(p eventPeriod, isFirst, isLast bool) string {
+	if isFirst && isLast && p.EndUnit == "" && (p.StartUnit == "M" || p.StartUnit == "A") {
+		return p.StartUnit
+	}
+	startsAtNoon := isFirst && p.StartUnit == "A"
+	endsAtNoon := isLast && p.EndUnit == "M"
 	switch {
-	case isFirst && isLast:
-		// A single day: su alone ("A" for an afternoon), or su = eu.
-		if (p.StartUnit == "M" || p.StartUnit == "A") && (p.EndUnit == "" || p.EndUnit == p.StartUnit) {
-			return p.StartUnit
-		}
-	case isFirst:
-		if p.StartUnit == "A" {
-			return "A"
-		}
-	case isLast:
-		if p.EndUnit == "M" {
-			return "M"
-		}
+	case startsAtNoon && endsAtNoon:
+		return "D" // noon to noon on one day: not a valid request, count the day
+	case startsAtNoon:
+		return "A"
+	case endsAtNoon:
+		return "M"
 	}
 	return "D"
+}
+
+// frenchHolidays returns the French public holidays (YYYY-MM-DD) of the given years.
+// Horoquartz only lists holidays as events once they are past, so they are computed.
+func frenchHolidays(fromYear, toYear int) map[string]bool {
+	holidays := map[string]bool{}
+	for y := fromYear; y <= toYear; y++ {
+		easter := easterSunday(y)
+		for _, d := range []time.Time{
+			time.Date(y, 1, 1, 0, 0, 0, 0, time.UTC),
+			easter.AddDate(0, 0, 1), // Easter Monday
+			time.Date(y, 5, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(y, 5, 8, 0, 0, 0, 0, time.UTC),
+			easter.AddDate(0, 0, 39), // Ascension
+			easter.AddDate(0, 0, 50), // Whit Monday
+			time.Date(y, 7, 14, 0, 0, 0, 0, time.UTC),
+			time.Date(y, 8, 15, 0, 0, 0, 0, time.UTC),
+			time.Date(y, 11, 1, 0, 0, 0, 0, time.UTC),
+			time.Date(y, 11, 11, 0, 0, 0, 0, time.UTC),
+			time.Date(y, 12, 25, 0, 0, 0, 0, time.UTC),
+		} {
+			holidays[d.Format(dateLayout)] = true
+		}
+	}
+	return holidays
+}
+
+// easterSunday uses the anonymous Gregorian algorithm (Meeus/Jones/Butcher).
+func easterSunday(y int) time.Time {
+	a, b, c := y%19, y/100, y%100
+	d, e := b/4, b%4
+	f := (b + 8) / 25
+	g := (b - f + 1) / 3
+	h := (19*a + b - d - g + 15) % 30
+	i, k := c/4, c%4
+	l := (32 + 2*e + 2*i - h - k) % 7
+	m := (a + 11*h + 22*l) / 451
+	month := (h + l - 7*m + 114) / 31
+	day := (h+l-7*m+114)%31 + 1
+	return time.Date(y, time.Month(month), day, 0, 0, 0, 0, time.UTC)
 }

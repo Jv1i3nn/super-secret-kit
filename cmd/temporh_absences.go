@@ -59,10 +59,10 @@ func runAbsences(cmd *cobra.Command, args []string) error {
 	if absencesFormat == "json" {
 		// Authentication and re-authentication print to stdout: send them to
 		// stderr so that stdout only holds the JSON document.
+		// out already holds the real stdout.
 		stdout := os.Stdout
 		os.Stdout = os.Stderr
 		defer func() { os.Stdout = stdout }()
-		out = stdout
 	}
 
 	cfg, err := config.Load()

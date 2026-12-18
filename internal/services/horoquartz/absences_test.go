@@ -118,7 +118,10 @@ func TestExpandPeriodUnits(t *testing.T) {
 	}{
 		"single morning":            {eventPeriod{StartDate: "2026-08-03", StartUnit: "M", EndUnit: "M"}, []Absence{{Date: "2026-08-03", Unit: "M"}}},
 		"single afternoon, su only": {eventPeriod{StartDate: "2026-08-03", StartUnit: "A"}, []Absence{{Date: "2026-08-03", Unit: "A"}}},
+		"single morning, su only":   {eventPeriod{StartDate: "2026-08-03", StartUnit: "M"}, []Absence{{Date: "2026-08-03", Unit: "M"}}},
 		"single day morning to end": {eventPeriod{StartDate: "2026-08-03", EndDate: "2026-08-03", StartUnit: "M", EndUnit: "A"}, []Absence{{Date: "2026-08-03", Unit: "D"}}},
+		"single day ending at noon": {eventPeriod{StartDate: "2026-08-03", StartUnit: "D", EndUnit: "M"}, []Absence{{Date: "2026-08-03", Unit: "M"}}},
+		"single day from noon":      {eventPeriod{StartDate: "2026-08-03", StartUnit: "A", EndUnit: "D"}, []Absence{{Date: "2026-08-03", Unit: "A"}}},
 		"period morning to evening": {
 			eventPeriod{StartDate: "2026-08-03", EndDate: "2026-08-05", StartUnit: "M", EndUnit: "A"},
 			[]Absence{{Date: "2026-08-03", Unit: "D"}, {Date: "2026-08-04", Unit: "D"}, {Date: "2026-08-05", Unit: "D"}},
@@ -133,10 +136,57 @@ func TestExpandPeriodUnits(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got := expandPeriod(tc.period, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC))
+			got := expandPeriod(tc.period, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC), nil)
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("expandPeriod() = %+v, want %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestGetAbsencesSkipsHolidaysAndCancelledLeave(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, `{"status":"INFO","content":{"persons":[{"events":{
+"abs":[
+ {"period":{"sd":"2026-07-14"},"data":"reason_ZZ.JF"},
+ {"period":{"sd":"2026-07-13","ed":"2026-07-15"},"data":"reason_01.CP"},
+ {"period":{"sd":"2026-07-20"},"data":"reason_01.RTT"}
+],
+"req":[
+ {"period":{"sd":"2026-07-13","su":"D","ed":"2026-07-15","eu":"D"},"data":"reason_01.CP","status":"ACCEPTED"},
+ {"period":{"sd":"2026-07-20","su":"D"},"data":"reason_01.RTT","status":"CANCEL_ACCEPTED"}
+]}}]}}`)
+
+	got, _, err := newTestService(server.URL).GetAbsences(july1, july31)
+	if err != nil {
+		t.Fatalf("GetAbsences() error = %v", err)
+	}
+	var dates []string
+	for _, a := range got {
+		dates = append(dates, a.Date)
+	}
+	// 14/07 is a holiday inside the CP period; the RTT of 20/07 was cancelled.
+	if want := []string{"2026-07-13", "2026-07-15"}; !reflect.DeepEqual(dates, want) {
+		t.Fatalf("GetAbsences() dates = %v, want %v", dates, want)
+	}
+}
+
+func TestExpandPeriodSkipsComputedHolidays(t *testing.T) {
+	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
+	got := expandPeriod(eventPeriod{StartDate: "2026-12-21", EndDate: "2026-12-31", StartUnit: "D", EndUnit: "D"}, start, end, frenchHolidays(2026, 2026))
+	if len(got) != 8 {
+		t.Fatalf("CP from 21/12 to 31/12 = %d days, want 8 (Christmas is a holiday)", len(got))
+	}
+}
+
+func TestFrenchHolidays(t *testing.T) {
+	h := frenchHolidays(2026, 2027)
+	for _, d := range []string{"2026-04-06", "2026-05-14", "2026-05-25", "2026-12-25", "2027-03-29", "2027-05-06", "2027-05-17"} {
+		if !h[d] {
+			t.Errorf("%s should be a holiday", d)
+		}
+	}
+	if len(h) != 22 {
+		t.Errorf("got %d holidays over two years, want 22", len(h))
 	}
 }
