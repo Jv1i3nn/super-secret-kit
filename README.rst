@@ -209,7 +209,7 @@ Pour une utilisation automatisée sans entrée interactive, configurez l'URL à 
 URL Horoquartz
 --------------
 
-Les commandes ``ssk temporh`` (compteurs, télétravail, CP, RTT et récupération) demandent aussi leur URL à la première utilisation et l'enregistrent dans le même fichier ``~/.ssk/.env`` :
+Les commandes ``ssk temporh`` (compteurs, télétravail, CP, RTT, récupération et liste des congés) demandent aussi leur URL à la première utilisation et l'enregistrent dans le même fichier ``~/.ssk/.env`` :
 
 .. code-block:: dotenv
 
@@ -669,6 +669,17 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 - ``--start-morning``, ``--start-afternoon``, ``--end-morning``, ``--end-afternoon`` - Préciser les demi-journées aux limites d’une période
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
 
+Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes acceptées, en attente ou dont l’annulation n’est pas acceptée sont affichées ; les demandes refusées, annulées ou neutralisées ne le sont pas. Le télétravail et les jours fériés sont ignorés, et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
+
+.. code-block:: bash
+
+   ssk temporh absences
+   ssk temporh absences --from 2026-12-01 --to 2026-12-31 --format json
+
+- ``--from <date>`` et ``--to <date>`` - Période (par défaut : le mois en cours)
+- ``--format <format>`` ou ``-f`` - ``table`` ou ``json``
+- ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
+
 ``cse advent``
 ~~~~~~~~~~~~~~
 
@@ -1011,6 +1022,7 @@ Structure du projet
    │   ├── temporh.go         # Compteurs Horoquartz
    │   ├── temporh_telework.go # Télétravail
    │   ├── temporh_requests.go # CP, RTT et récupération
+   │   ├── temporh_absences.go # Liste des congés
    │   ├── arkevia.go         # Documents Arkevia
    │   ├── freedom.go         # Décompte calendaire et ouvré
    │   └── list.go            # Liste des commandes et alias
@@ -1060,6 +1072,7 @@ SSK supporte les alias de commandes pour une utilisation plus rapide :
 - ``temporh cp`` → ``conge``, ``conges``, ``add-cp``
 - ``temporh rtt`` → ``add-rtt``
 - ``temporh recup`` → ``recovery``, ``add-recup``
+- ``temporh absences`` → ``leaves``, ``list-absences``
 
 =============
 Style de code
