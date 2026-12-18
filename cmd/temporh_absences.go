@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"time"
 
@@ -46,9 +47,22 @@ func init() {
 }
 
 func runAbsences(cmd *cobra.Command, args []string) error {
+	if absencesFormat != "table" && absencesFormat != "json" {
+		return fmt.Errorf("invalid --format %q (use table or json)", absencesFormat)
+	}
 	start, end, err := absencesRange(absencesFrom, absencesTo, time.Now())
 	if err != nil {
 		return err
+	}
+
+	out := cmd.OutOrStdout()
+	if absencesFormat == "json" {
+		// Authentication and re-authentication print to stdout: send them to
+		// stderr so that stdout only holds the JSON document.
+		stdout := os.Stdout
+		os.Stdout = os.Stderr
+		defer func() { os.Stdout = stdout }()
+		out = stdout
 	}
 
 	cfg, err := config.Load()
@@ -69,29 +83,43 @@ func runAbsences(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("authentication error: %w", operationErr)
 	}
 
-	absences, err := horoquartzService.GetAbsences(start, end)
+	absences, unknown, err := horoquartzService.GetAbsences(start, end)
 	if err != nil {
 		return fmt.Errorf("failed to get absences: %w", err)
 	}
+	for _, reason := range unknown {
+		_, _ = fmt.Fprintf(os.Stderr, "⚠️  Motif non compté comme congé : %s\n", reason)
+	}
+	return writeAbsences(out, absencesFormat, absences, start, end)
+}
 
-	if absencesFormat == "json" {
+var (
+	absenceUnits   = map[string]string{"D": "journée", "M": "matin", "A": "après-midi"}
+	frenchWeekdays = [...]string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."}
+)
+
+func writeAbsences(w io.Writer, format string, absences []horoquartz.Absence, start, end time.Time) error {
+	if format == "json" {
 		if absences == nil {
 			absences = []horoquartz.Absence{}
 		}
-		encoder := json.NewEncoder(os.Stdout)
+		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		return encoder.Encode(absences)
 	}
 
-	fmt.Printf("\n📅 Absences du %s au %s\n\n", start.Format("02/01/2006"), end.Format("02/01/2006"))
+	_, _ = fmt.Fprintf(w, "\n📅 Absences du %s au %s\n\n", start.Format("02/01/2006"), end.Format("02/01/2006"))
 	if len(absences) == 0 {
-		fmt.Println("Aucune absence sur la période")
+		_, _ = fmt.Fprintln(w, "Aucune absence sur la période")
 		return nil
 	}
-	units := map[string]string{"D": "journée", "M": "matin", "A": "après-midi"}
 	for _, a := range absences {
 		day, _ := time.Parse("2006-01-02", a.Date)
-		fmt.Printf("  %s %-11s %-10s %-25s %s\n", day.Format("Mon 02/01"), units[a.Unit], a.Reason, a.Title, a.Status)
+		unit, ok := absenceUnits[a.Unit]
+		if !ok {
+			unit = a.Unit
+		}
+		_, _ = fmt.Fprintf(w, "  %s %s %-11s %-10s %-25s %s\n", frenchWeekdays[day.Weekday()], day.Format("02/01"), unit, a.Reason, a.Title, a.Status)
 	}
 	return nil
 }

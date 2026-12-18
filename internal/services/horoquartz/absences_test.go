@@ -15,35 +15,52 @@ const eventsBody = `{"status":"SUCCESS","content":{"persons":[{"name":"DOE John"
 "abs":[
  {"period":{"sd":"2026-07-14"},"data":"reason_ZZ.JF"},
  {"period":{"sd":"2026-07-16","su":"A"},"data":"reason_01.TWHW"},
+ {"period":{"sd":"2026-07-17"},"data":"reason_01.FORM"},
  {"period":{"sd":"2026-07-23"},"data":"reason_01.CP"},
  {"period":{"sd":"2026-07-30","ed":"2026-08-04","su":"A","eu":"M"},"data":"reason_01.CP"}
 ],
 "req":[
  {"period":{"sd":"2026-07-23"},"data":"reason_01.CP","status":"ACCEPTED"},
- {"period":{"sd":"2026-07-24","su":"M"},"data":"reason_01.RTT","status":"PENDING"},
+ {"period":{"sd":"2026-07-24","su":"M","eu":"M"},"data":"reason_01.RTT","status":"PENDING"},
  {"period":{"sd":"2026-07-27","su":"D"},"data":"reason_01.RJTR","status":"NEUTRALISED"},
- {"period":{"sd":"2026-07-28","su":"D"},"data":"reason_01.RJTR","status":"CANCEL_ACCEPTED"}
+ {"period":{"sd":"2026-07-28","su":"D"},"data":"reason_01.RJTR","status":"CANCEL_ACCEPTED"},
+ {"period":{"sd":"2026-07-29","su":"D"},"data":"reason_01.RJTR","status":"REFUSED"}
 ]}}],
-"datas":{"reason_01.CP":{"title":"Congé payé"},"reason_01.RTT":{"title":"RTT salarié"}}}}`
+"datas":{"reason_01.CP":{"title":"Congé payé"},"reason_01.RTT":{"title":"RTT salarié"},"reason_01.FORM":{"title":"Formation"}}}}`
 
-func TestGetAbsences(t *testing.T) {
+var (
+	july1  = time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
+	july31 = time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC)
+)
+
+func newEventsServer(t *testing.T, status int, body string) *httptest.Server {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
 		if r.URL.Path != "/hq-web/api/v1/self/events" || q.Get("rollNumber") != "12345" || q.Get("start") != "2026-07-01" || q.Get("end") != "2026-07-31" {
 			t.Errorf("unexpected request %s", r.URL)
 		}
-		_, _ = w.Write([]byte(eventsBody))
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
 	}))
 	t.Cleanup(server.Close)
+	return server
+}
 
-	s := &Service{client: NewClient(server.URL, &Session{RoleID: "12345/0002", RollNumber: "12345"})}
-	got, err := s.GetAbsences(time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 31, 0, 0, 0, 0, time.UTC))
+func newTestService(url string) *Service {
+	return &Service{client: NewClient(url, &Session{RoleID: "12345/0002", RollNumber: "12345"})}
+}
+
+func TestGetAbsences(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, eventsBody)
+
+	got, unknown, err := newTestService(server.URL).GetAbsences(july1, july31)
 	if err != nil {
 		t.Fatalf("GetAbsences() error = %v", err)
 	}
 
 	// Holiday, telework, dead requests and days outside the range are left out;
-	// the CP recorded twice (request + absence) appears once; the weekend is skipped.
+	// the CP listed as request and absence appears once; the weekend is skipped.
 	want := []Absence{
 		{Date: "2026-07-23", Unit: "D", Reason: "01.CP", Title: "Congé payé", Status: "ACCEPTED"},
 		{Date: "2026-07-24", Unit: "M", Reason: "01.RTT", Title: "RTT salarié", Status: "PENDING"},
@@ -53,26 +70,73 @@ func TestGetAbsences(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("GetAbsences() =\n%+v\nwant\n%+v", got, want)
 	}
-}
-
-func TestGetEventsInvalidToken(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"status":"FAILED","messages":[{"type":"HQInvalidTokenException"}]}`))
-	}))
-	t.Cleanup(server.Close)
-
-	client := NewClient(server.URL, &Session{RoleID: "12345/0002", RollNumber: "12345"})
-	if _, err := client.GetEvents(time.Now(), time.Now()); err != ErrInvalidToken {
-		t.Fatalf("GetEvents() error = %v, want ErrInvalidToken", err)
+	if !reflect.DeepEqual(unknown, []string{"01.FORM (Formation)"}) {
+		t.Fatalf("GetAbsences() unknown = %v, want [01.FORM (Formation)]", unknown)
 	}
 }
 
-func TestExpandPeriodLastDayUnit(t *testing.T) {
-	start := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
-	end := time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC)
-	got := expandPeriod(eventPeriod{StartDate: "2026-07-30", EndDate: "2026-08-04", StartUnit: "A", EndUnit: "M"}, start, end)
-	want := []Absence{{Date: "2026-08-03", Unit: "D"}, {Date: "2026-08-04", Unit: "M"}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("expandPeriod() = %+v, want %+v", got, want)
+func TestGetAbsencesTwoHalfDaysMakeAFullDay(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, `{"status":"SUCCESS","content":{"persons":[{"events":{"req":[
+ {"period":{"sd":"2026-07-23","su":"M","eu":"M"},"data":"reason_01.CP","status":"ACCEPTED"},
+ {"period":{"sd":"2026-07-23","su":"A","eu":"A"},"data":"reason_01.CP","status":"ACCEPTED"}
+]}}]}}`)
+
+	got, _, err := newTestService(server.URL).GetAbsences(july1, july31)
+	if err != nil {
+		t.Fatalf("GetAbsences() error = %v", err)
+	}
+	if len(got) != 1 || got[0].Unit != "D" {
+		t.Fatalf("GetAbsences() = %+v, want one full day", got)
+	}
+}
+
+func TestGetEventsErrors(t *testing.T) {
+	for name, tc := range map[string]struct {
+		status int
+		body   string
+		token  bool
+	}{
+		"invalid token":   {http.StatusOK, `{"status":"FAILED","messages":[{"type":"HQInvalidTokenException"}]}`, true},
+		"unauthorized":    {http.StatusUnauthorized, `<html>login</html>`, true},
+		"server error":    {http.StatusBadGateway, `<html>bad gateway</html>`, false},
+		"failed response": {http.StatusOK, `{"status":"FAILED","messages":[{"reason":"boom"}]}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := newEventsServer(t, tc.status, tc.body)
+			_, err := newTestService(server.URL).client.GetEvents(july1, july31)
+			if err == nil || (err == ErrInvalidToken) != tc.token {
+				t.Fatalf("GetEvents() error = %v, want invalid token: %v", err, tc.token)
+			}
+		})
+	}
+}
+
+func TestExpandPeriodUnits(t *testing.T) {
+	for name, tc := range map[string]struct {
+		period eventPeriod
+		want   []Absence
+	}{
+		"single morning":            {eventPeriod{StartDate: "2026-08-03", StartUnit: "M", EndUnit: "M"}, []Absence{{Date: "2026-08-03", Unit: "M"}}},
+		"single afternoon, su only": {eventPeriod{StartDate: "2026-08-03", StartUnit: "A"}, []Absence{{Date: "2026-08-03", Unit: "A"}}},
+		"single day morning to end": {eventPeriod{StartDate: "2026-08-03", EndDate: "2026-08-03", StartUnit: "M", EndUnit: "A"}, []Absence{{Date: "2026-08-03", Unit: "D"}}},
+		"period morning to evening": {
+			eventPeriod{StartDate: "2026-08-03", EndDate: "2026-08-05", StartUnit: "M", EndUnit: "A"},
+			[]Absence{{Date: "2026-08-03", Unit: "D"}, {Date: "2026-08-04", Unit: "D"}, {Date: "2026-08-05", Unit: "D"}},
+		},
+		"period noon to noon": {
+			eventPeriod{StartDate: "2026-08-03", EndDate: "2026-08-05", StartUnit: "A", EndUnit: "M"},
+			[]Absence{{Date: "2026-08-03", Unit: "A"}, {Date: "2026-08-04", Unit: "D"}, {Date: "2026-08-05", Unit: "M"}},
+		},
+		"period clipped by range": {
+			eventPeriod{StartDate: "2026-07-30", EndDate: "2026-08-04", StartUnit: "A", EndUnit: "M"},
+			[]Absence{{Date: "2026-08-03", Unit: "D"}, {Date: "2026-08-04", Unit: "M"}},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got := expandPeriod(tc.period, time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 8, 31, 0, 0, 0, 0, time.UTC))
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("expandPeriod() = %+v, want %+v", got, tc.want)
+			}
+		})
 	}
 }
