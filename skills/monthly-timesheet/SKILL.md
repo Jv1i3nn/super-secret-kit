@@ -23,7 +23,7 @@ ssk temporh absences --from FROM --to END < /dev/null     # leave declared in Ho
 
 Tempo state:
 - `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk: never plan it. If a `⏭` day has work traces or leave in Horoquartz (e.g. a holiday worked at the company), ask the user instead.
-- A partially filled day starts with `["LOGGED", Y]`, Y copied as ssk shows it: `3h` → `3`, `2.5h` → `2.5`, `2.0h` → `2.0` (with a decimal, ssk rounded it: 2.0h can be 1h58). After a value with a decimal, the last entry fills the rest of the day: give it the remaining hours rounded up (`2.0` + 3 + 3), never a leave entry.
+- A partially filled day starts with `["LOGGED", Y]`, Y the whole hours ssk shows (`3h` → `3`). Hours shown with a decimal (`2.5h`, even `2.0h`, which can be 1h58) are not whole: leave the day out of the plan and list it in the questions, for the user to fix in Tempo by hand.
 - Only plan days that are not full. Never touch a day already at 8h.
 - `--from/--to` covers 15 days at most: split the month.
 - Never pipe an answer (`echo n |`) into ssk: on a first run it would be saved as the Tempo token. If ssk asks for credentials, stop and let the user run `ssk logtime` once by hand.
@@ -72,7 +72,7 @@ Write the plan, then check it and print its commands:
 python3 $S/log_plan.py $SCRATCH/plan.json
 ```
 
-It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With a rounded LOGGED, the last entry fills the rest of the day. Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
+It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. It also refuses a LOGGED that is not whole hours. Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
 
 ## 4. Log and verify (after an explicit go)
 
@@ -82,7 +82,7 @@ ssk logtime --ticket KEY --from FROM --to FROM+14 < /dev/null 2>&1 | grep -E '^(
 ```
 
 - Each entry must report "Logged Nh" with its own hours; the run stops at the first one that does not and lists what was logged.
-- After a stop: show the user the error and the Tempo state of the day, remove the logged entries from `plan.json` (or turn them into `["LOGGED", h]`), and run again only after their go.
+- After a stop: show the user the error and the Tempo state of the day, remove the logged entries from `plan.json` (or, for a day partly logged, replace them with `["LOGGED", h]`, h taken from a fresh preview of that day), and run again only after their go.
 
 Report entries logged, total hours, hours per ticket (end of `run.log`), and what the user still has to do in Jira. The hours per ticket are what ssk reported as logged; ssk cannot read worklogs back per ticket, so the final check only proves each day is at 8h.
 

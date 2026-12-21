@@ -53,38 +53,34 @@ def secs(day):
 
 class CheckTest(unittest.TestCase):
     def expected(self, plan):
-        return [(t, h, fill, a[-1]) for _, t, h, fill, a in check(plan)]
+        return [(t, h, a[-1]) for _, t, h, a in check(plan)]
 
     def test_each_entry_logs_its_own_hours(self):
         self.assertEqual(self.expected({'2026-12-01': [['KEY-1', 3], ['KEY-2', 2], ['KEY-3', 3]]}),
-                         [('KEY-1', 3, False, '3'), ('KEY-2', 2, False, '2'), ('KEY-3', 3, False, '3')])
+                         [('KEY-1', 3, '3'), ('KEY-2', 2, '2'), ('KEY-3', 3, '3')])
 
     def test_leave(self):
         cmds = check({'2026-12-01': [['OFF', 8]], '2026-12-02': [['OFF', 4], ['KEY-1', 4]]})
-        self.assertEqual([(t, h) for _, t, h, _, _ in cmds], [('OFF', 8), ('OFF', 4), ('KEY-1', 4)])
-        self.assertIn('--off', cmds[0][4])
-        self.assertNotIn('--ticket', cmds[0][4])
+        self.assertEqual([(t, h) for _, t, h, _ in cmds], [('OFF', 8), ('OFF', 4), ('KEY-1', 4)])
+        self.assertIn('--off', cmds[0][3])
+        self.assertNotIn('--ticket', cmds[0][3])
 
     def test_whole_hours_already_logged(self):
-        self.assertEqual(self.expected({'2026-12-01': [['LOGGED', 3], ['KEY-1', 5]]}), [('KEY-1', 5, False, '5')])
+        self.assertEqual(self.expected({'2026-12-01': [['LOGGED', 3], ['KEY-1', 5]]}), [('KEY-1', 5, '5')])
 
-    def test_rounded_hours_already_logged_fill_with_the_last_entry(self):
-        for logged in (2.5, 2.0):
-            self.assertEqual(self.expected({'2026-12-01': [['LOGGED', logged], ['KEY-1', 3], ['KEY-2', 3]]}),
-                             [('KEY-1', 3, False, '3'), ('KEY-2', 3, True, '8')])
+    def test_leave_with_whole_hours_already_logged(self):
+        self.assertEqual(self.expected({'2026-12-01': [['LOGGED', 4], ['OFF', 4]]}), [('OFF', 4, '4')])
 
     def test_rejects_bad_plans(self):
         for plan in ({'2026-12-01': [['KEY-1', 7]]},                        # 7h
                      {'2026-12-01': [['KEY-1', 5], ['KEY-2', 5]]},          # 10h
                      {'2026-12-01': [['KEY-1', 8], ['KEY-2', 1]]},          # 9h
                      {'2026-12-01': [['LOGGED', 3], ['KEY-1', 4]]},         # 7h
-                     {'2026-12-01': [['LOGGED', 2.5], ['KEY-1', 5]]},       # 7.5h
-                     {'2026-12-01': [['LOGGED', 2.0], ['KEY-1', 3], ['KEY-2', 5]]},  # 10h
+                     {'2026-12-01': [['LOGGED', 2.5], ['KEY-1', 3], ['KEY-2', 3]]},  # not whole hours
+                     {'2026-12-01': [['LOGGED', 2.0], ['KEY-1', 3], ['KEY-2', 3]]},  # ssk shows 1h58 as 2.0h
                      {'2026-12-01': [['LOGGED', 0], ['KEY-1', 8]]},
-                     {'2026-12-01': [['LOGGED', 2.5], ['KEY-1', 6], ['KEY-2', 1]]},  # KEY-1 would be capped
-                     {'2026-12-01': [['LOGGED', 0.5], ['KEY-1', 4], ['OFF', 4]]},    # leave cut to 3.5h
-                     {'2026-12-01': [['LOGGED', 2.5]]},                     # nothing fills the day
                      {'2026-12-01': [['LOGGED', 8]]},                       # full: leave it out
+                     {'2026-12-01': [['LOGGED', 3], ['KEY-1', 5], ['KEY-2', 1]]},  # 9h
                      {'2026-12-01': [['KEY-1', 4], ['LOGGED', 4]]},         # LOGGED not first
                      {'2026-12-01': [['LOGGED', True], ['KEY-1', 7]]},
                      {'2026-12-01': [['KEY-1', 7.5], ['KEY-2', 0.5]]},      # ssk takes whole hours
@@ -104,20 +100,19 @@ class CheckTest(unittest.TestCase):
 
     def test_every_minute_already_logged(self):
         """For each minute from 1 to 7h59 already in Tempo, the plan written from the
-        ssk preview passes, every entry is accepted, and the day ends at exactly 8h."""
+        ssk preview either ends the day at exactly 8h (whole hours) or is refused."""
         for minutes in range(1, 480):
             spent = minutes * 60
             logged = shown(spent)
-            left = 8 - logged  # what the preview suggests is left
-            plan = [['LOGGED', logged]]
-            if left > 2:
-                plan.append(['KEY-1', 1])
-                left -= 1
-            plan.append(['KEY-2', max(1, math.ceil(left - 1e-9))])
+            plan = [['LOGGED', logged], ['KEY-1', 8 - math.ceil(logged)]]
             with self.subTest(minutes=minutes, plan=plan):
-                for _, _, hours, fill, args in check({'2026-12-01': plan}):
+                if type(logged) is float:
+                    with self.assertRaises(ValueError):
+                        check({'2026-12-01': plan})
+                    continue
+                for _, _, hours, args in check({'2026-12-01': plan}):
                     to_log, out = ssk_logtime(spent, int(args[-1]))
-                    self.assertIsNotNone(logged_hours(out, 0, hours, fill), out)
+                    self.assertEqual(logged_hours(out, 0, hours), hours, out)
                     spent += to_log
                 self.assertEqual(spent, 8 * 3600)
 
@@ -160,21 +155,18 @@ class RunTest(unittest.TestCase):
                           {'2026-12-01': [['OLD-1', 3], ['KEY-1', 2], ['KEY-2', 3]]},
                           tempo={'2026-12-01': [['OLD-1', 3]]})
 
-    def test_fractional_hours_already_logged(self):
-        self.assertLogged({'2026-12-01': [['LOGGED', 2.5], ['KEY-1', 3], ['KEY-2', 3]]},
-                          {'2026-12-01': [['OLD-1', 2.5], ['KEY-1', 3], ['KEY-2', 2.5]]},
-                          tempo={'2026-12-01': [['OLD-1', 2.5]]})
-
-    def test_almost_whole_hours_already_logged(self):
-        # 1h58 is shown as 2.0h: the last entry fills the remaining 3h02.
-        self.assertLogged({'2026-12-01': [['LOGGED', 2.0], ['KEY-1', 3], ['KEY-2', 3]]},
-                          {'2026-12-01': [['OLD-1', 118 / 60], ['KEY-1', 3], ['KEY-2', 182 / 60]]},
-                          tempo={'2026-12-01': [['OLD-1', 118 / 60]]})
-
     def test_leave_with_hours_already_logged(self):
-        self.assertLogged({'2026-12-01': [['LOGGED', 0.5], ['OFF', 4], ['KEY-1', 4]]},
-                          {'2026-12-01': [['OLD-1', 0.5], ['TOT-1', 4], ['KEY-1', 3.5]]},
-                          tempo={'2026-12-01': [['OLD-1', 0.5]]})
+        self.assertLogged({'2026-12-01': [['LOGGED', 2], ['OFF', 4], ['KEY-1', 2]]},
+                          {'2026-12-01': [['OLD-1', 2], ['TOT-1', 4], ['KEY-1', 2]]},
+                          tempo={'2026-12-01': [['OLD-1', 2]]})
+
+    def test_stops_when_tempo_holds_more_than_the_plan_says(self):
+        # The plan says 2h, Tempo holds 4.5h: the last entry is capped and the run stops.
+        out, _, after = self.run_plan({'2026-12-01': [['LOGGED', 2], ['KEY-1', 3], ['KEY-2', 3]]},
+                                      tempo={'2026-12-01': [['OLD-1', 4.5]]})
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(after['2026-12-01'], secs([['OLD-1', 4.5], ['KEY-1', 3], ['KEY-2', 0.5]]))
+        self.assertIn('2026-12-01 KEY-2 0.5h (planned 3h)', out.stderr)
 
     def test_several_days_and_ticket_totals(self):
         out = self.assertLogged({'2026-12-01': [['KEY-1', 5], ['KEY-2', 3]], '2026-12-02': [['KEY-1', 8]]},
