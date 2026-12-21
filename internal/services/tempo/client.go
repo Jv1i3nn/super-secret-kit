@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"ssk/internal/models"
@@ -27,13 +28,31 @@ func NewClient(baseURL string, credentials *models.Credentials) *Client {
 	}
 }
 
-// GetWorklogs retrieves worklogs for a user between two dates
+// GetWorklogs retrieves worklogs for a user between two dates, following every page.
 func (c *Client) GetWorklogs(accountID string, from, to time.Time) ([]Worklog, error) {
 	fromStr := from.Format("2006-01-02")
 	toStr := to.Format("2006-01-02")
 
-	reqURL := fmt.Sprintf("%s/4/worklogs/user/%s?from=%s&to=%s", c.baseURL, accountID, fromStr, toStr)
+	reqURL := fmt.Sprintf("%s/4/worklogs/user/%s?from=%s&to=%s&limit=1000", c.baseURL, accountID, fromStr, toStr)
 
+	var worklogs []Worklog
+	for reqURL != "" {
+		page, err := c.getWorklogPage(reqURL)
+		if err != nil {
+			return nil, err
+		}
+		worklogs = append(worklogs, page.Results...)
+		next := page.Metadata.Next
+		// The next page carries the API token: only follow it on the same API, and never in place.
+		if next != "" && (next == reqURL || !strings.HasPrefix(next, c.baseURL+"/")) {
+			return nil, fmt.Errorf("unexpected next worklog page: %s", next)
+		}
+		reqURL = next
+	}
+	return worklogs, nil
+}
+
+func (c *Client) getWorklogPage(reqURL string) (*WorklogResponse, error) {
 	resp, err := c.makeRequest("GET", reqURL)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get worklogs: %w", err)
@@ -44,8 +63,7 @@ func (c *Client) GetWorklogs(accountID string, from, to time.Time) ([]Worklog, e
 	if err := json.NewDecoder(resp.Body).Decode(&worklogResp); err != nil {
 		return nil, fmt.Errorf("failed to decode response: %w", err)
 	}
-
-	return worklogResp.Results, nil
+	return &worklogResp, nil
 }
 
 // GetDaysOffForYear retrieves French holidays for a given year

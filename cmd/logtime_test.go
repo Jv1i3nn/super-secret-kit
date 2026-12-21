@@ -75,6 +75,34 @@ func TestCalculateTimeToLog(t *testing.T) {
 			wantToLog:      0,
 			wantShouldLog:  false,
 		},
+		{
+			name:           "3h already logged, log 2h (adds, not a day target)",
+			requestedHours: 2,
+			alreadySpent:   10800,
+			wantToLog:      7200,
+			wantShouldLog:  true,
+		},
+		{
+			name:           "2.5h already logged, log 3h",
+			requestedHours: 3,
+			alreadySpent:   9000,
+			wantToLog:      10800,
+			wantShouldLog:  true,
+		},
+		{
+			name:           "5.5h already logged, request 3h (should cap to 2.5h remaining)",
+			requestedHours: 3,
+			alreadySpent:   19800,
+			wantToLog:      9000,
+			wantShouldLog:  true,
+		},
+		{
+			name:           "7h45 already logged, request 1h (should cap to 15min remaining)",
+			requestedHours: 1,
+			alreadySpent:   27900,
+			wantToLog:      900,
+			wantShouldLog:  true,
+		},
 	}
 
 	for _, tt := range tests {

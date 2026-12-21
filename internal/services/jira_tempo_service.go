@@ -82,11 +82,6 @@ func (s *JiraTempoService) GetWorklogs(from, to time.Time) ([]tempo.Worklog, err
 	return s.tempoClient.GetWorklogs(s.accountID, from, to)
 }
 
-// GetDaysOffForCurrentYear retrieves French holidays for the current year
-func (s *JiraTempoService) GetDaysOffForCurrentYear() ([]string, error) {
-	return s.tempoClient.GetDaysOffForYear(time.Now().Year())
-}
-
 // GetDaysOffForYear retrieves holidays for a specific year.
 func (s *JiraTempoService) GetDaysOffForYear(year int) ([]string, error) {
 	return s.tempoClient.GetDaysOffForYear(year)
@@ -133,7 +128,7 @@ func (s *JiraTempoService) AutoFillTimeGaps(now time.Time, dryRun bool) (*AutoFi
 		return &AutoFillResult{DryRun: dryRun}, nil
 	}
 
-	daysOff, err := s.getDaysOffForDates(dates)
+	daysOff, err := s.GetDaysOffForDates(dates)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get holidays: %w", err)
 	}
@@ -251,7 +246,8 @@ func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, timeSpen
 	return result
 }
 
-func (s *JiraTempoService) getDaysOffForDates(dates []time.Time) ([]string, error) {
+// GetDaysOffForDates retrieves the holidays of every year the dates fall in.
+func (s *JiraTempoService) GetDaysOffForDates(dates []time.Time) ([]string, error) {
 	if len(dates) == 0 {
 		return nil, nil
 	}
