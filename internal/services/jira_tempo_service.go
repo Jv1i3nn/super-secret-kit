@@ -136,7 +136,9 @@ func SummarizeWorklogs(worklogs []tempo.Worklog) map[string]DayWorklogs {
 		}
 		day := days[worklog.StartDate]
 		day.Spent += worklog.TimeSpentSeconds
-		day.Busy = append(day.Busy, [2]int{start, start + worklog.TimeSpentSeconds})
+		if worklog.TimeSpentSeconds > 0 { // an empty worklog takes no slot
+			day.Busy = append(day.Busy, [2]int{start, start + worklog.TimeSpentSeconds})
+		}
 		days[worklog.StartDate] = day
 	}
 	return days

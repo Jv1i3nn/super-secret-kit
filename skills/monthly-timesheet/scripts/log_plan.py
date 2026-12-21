@@ -22,6 +22,7 @@ from datetime import date
 KEY = re.compile(r'[A-Z][A-Z0-9]+-\d+')
 LOGGED = re.compile(r'^✅ \S+ - Logged ([\d.]+)h', re.M)
 FAILED = re.compile(r'^❌', re.M)  # not in a ticket title ssk prints
+OVERLAP = re.compile(r'^✅ .*no free slot', re.M)  # logged at 08:00 over other worklogs
 
 
 def no_duplicate_days(pairs):
@@ -77,7 +78,7 @@ def check(plan):
 def logged_hours(stdout, returncode, hours):
     """Hours ssk logged for one entry, or None if it is not exactly the planned hours."""
     logged = [float(h) for h in LOGGED.findall(stdout)]
-    if returncode != 0 or FAILED.search(stdout) or logged != [hours]:
+    if returncode != 0 or FAILED.search(stdout) or OVERLAP.search(stdout) or logged != [hours]:
         return None
     return hours
 
@@ -96,7 +97,9 @@ def main():
         out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         if logged_hours(out.stdout, out.returncode, hours) is None:
             logged = LOGGED.findall(out.stdout)
-            if logged:  # logged, but not what the plan expected
+            if OVERLAP.search(out.stdout):  # logged, but over other worklogs
+                done.append(f'{day} {ticket} {hours}h (overlaps other worklogs: move it in Tempo)')
+            elif logged:  # logged, but not what the plan expected
                 done.append(f'{day} {ticket} {sum(map(float, logged)):g}h (planned {hours}h)')
             print(f'STOP {day} {ticket} {hours}h: {shlex.join(cmd)}\n{out.stdout}{out.stderr}', file=sys.stderr)
             print(f'Logged before the stop ({len(done)} of {len(commands)} entries):', *done, sep='\n  ', file=sys.stderr)

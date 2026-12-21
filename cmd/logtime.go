@@ -316,15 +316,19 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		// Log the time right after the day's last worklog, so worklogs never overlap
-		start, _ := worklogs[dateStr].NextStart(toLog)
+		// Log the time in the day's first free slot from 08:00, so worklogs do not overlap
+		start, overlaps := worklogs[dateStr].NextStart(toLog)
 		_, err := jiraTempoService.LogWorkTime(ticketID, date, start, toLog)
 		if err != nil {
 			fmt.Printf("❌ %s - Failed: %v\n", displayDate, err)
 			failureCount++
 		} else {
 			hoursLogged := float64(toLog) / 3600.0
-			fmt.Printf("✅ %s - Logged %.1fh at %s\n", displayDate, hoursLogged, start[:5])
+			fmt.Printf("✅ %s - Logged %.1fh at %s", displayDate, hoursLogged, start[:5])
+			if overlaps {
+				fmt.Print(" ⚠️  no free slot, overlaps other worklogs")
+			}
+			fmt.Println()
 			successCount++
 		}
 	}

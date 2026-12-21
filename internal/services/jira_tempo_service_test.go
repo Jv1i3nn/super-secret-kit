@@ -194,6 +194,7 @@ func TestNextStartTakesTheFirstFreeSlotFrom8(t *testing.T) {
 		{"unreadable start time taken as 08:00", []tempo.Worklog{w("", 2), w("8h", 1)}, 1, "10:00:00", false},
 		{"fractional end", []tempo.Worklog{w("08:00:00", 2.5)}, 1, "10:30:00", false},
 		{"ends at midnight", []tempo.Worklog{w("08:00:00", 12)}, 4, "20:00:00", false},
+		{"an empty worklog takes no slot", []tempo.Worklog{w("10:00:00", 0)}, 3, "08:00:00", false},
 		{"no free slot: 08:00, overlapping", []tempo.Worklog{w("08:00:00", 12)}, 5, "08:00:00", true},
 	}
 	for _, tt := range tests {
