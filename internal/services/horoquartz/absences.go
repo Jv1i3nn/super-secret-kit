@@ -134,8 +134,10 @@ func (s *Service) GetAbsences(start, end time.Time) (absences []Absence, unknown
 }
 
 func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence, []string) {
-	type key struct{ date, reason string }
-	byDay := map[key]*Absence{}
+	// Requests and absences are matched per half-day, so a refused morning does not
+	// hide an afternoon recorded on its own, and each half keeps its own status.
+	type key struct{ date, reason, half string }
+	halves := map[key]*Absence{}
 	cancelled := map[key]bool{}
 	unknownSet := map[string]bool{}
 	holidays := frenchHolidays(start.Year(), end.Year())
@@ -154,27 +156,28 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 		}
 		live := liveStatuses[status]
 		for _, day := range expandPeriod(e.Period, start, end, holidays) {
-			k := key{day.Date, reason}
-			switch {
-			case !leaveReasons[reason]:
-				if live {
-					unknownSet[fmt.Sprintf("%s (%s)", reason, events.Content.Datas[e.Data].Title)] = true
+			for _, half := range halvesOf(day.Unit) {
+				k := key{day.Date, reason, half}
+				switch {
+				case !leaveReasons[reason]:
+					if live {
+						unknownSet[fmt.Sprintf("%s (%s)", reason, events.Content.Datas[e.Data].Title)] = true
+					}
+				case !live:
+					// A refused or cancelled request also hides the absence it had recorded.
+					cancelled[k] = true
+				case halves[k] != nil:
+					// The same leave is listed as a request and as an absence.
+				case !fromRequest && cancelled[k]:
+				default:
+					halves[k] = &Absence{
+						Date:   day.Date,
+						Unit:   half,
+						Reason: reason,
+						Title:  events.Content.Datas[e.Data].Title,
+						Status: status,
+					}
 				}
-			case !live:
-				// A refused or cancelled request also hides the absence it had recorded.
-				cancelled[k] = true
-			case byDay[k] != nil:
-				// The same leave is listed as a request and as an absence, or two
-				// half-days of the same reason fall on one date.
-				if byDay[k].Unit != day.Unit {
-					byDay[k].Unit = "D"
-				}
-			case !fromRequest && cancelled[k]:
-			default:
-				day.Reason = reason
-				day.Title = events.Content.Datas[e.Data].Title
-				day.Status = status
-				byDay[k] = &day
 			}
 		}
 	}
@@ -189,16 +192,33 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 		}
 	}
 
-	absences := make([]Absence, 0, len(byDay))
-	for _, a := range byDay {
-		absences = append(absences, *a)
+	// Morning first, then merge the two halves of one reason into a day.
+	sorted := make([]*Absence, 0, len(halves))
+	for _, a := range halves {
+		sorted = append(sorted, a)
 	}
-	sort.Slice(absences, func(i, j int) bool {
-		if absences[i].Date != absences[j].Date {
-			return absences[i].Date < absences[j].Date
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Date != sorted[j].Date {
+			return sorted[i].Date < sorted[j].Date
 		}
-		return absences[i].Reason < absences[j].Reason
+		if sorted[i].Reason != sorted[j].Reason {
+			return sorted[i].Reason < sorted[j].Reason
+		}
+		return sorted[i].Unit > sorted[j].Unit // "M" before "A"
 	})
+	absences := make([]Absence, 0, len(sorted))
+	for _, a := range sorted {
+		last := len(absences) - 1
+		if last < 0 || absences[last].Date != a.Date || absences[last].Reason != a.Reason {
+			absences = append(absences, *a)
+			continue
+		}
+		absences[last].Unit = "D"
+		if isAccepted(absences[last].Status) {
+			// A pending half keeps the merged day pending.
+			absences[last].Status = a.Status
+		}
+	}
 
 	unknown := make([]string, 0, len(unknownSet))
 	for r := range unknownSet {
@@ -206,6 +226,18 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 	}
 	sort.Strings(unknown)
 	return absences, unknown
+}
+
+// halvesOf splits a day unit (D, M or A) into its half-days.
+func halvesOf(unit string) []string {
+	if unit == "M" || unit == "A" {
+		return []string{unit}
+	}
+	return []string{"M", "A"}
+}
+
+func isAccepted(status string) bool {
+	return status == "ACCEPTED" || status == "ACCEPTED_IN_SELF"
 }
 
 // expandPeriod turns a period into one Absence per working day inside [start, end]:

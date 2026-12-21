@@ -170,6 +170,33 @@ func TestGetAbsencesSkipsHolidaysAndCancelledLeave(t *testing.T) {
 	}
 }
 
+func TestGetAbsencesMatchesHalfDays(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, `{"status":"SUCCESS","content":{"persons":[{"events":{
+"abs":[
+ {"period":{"sd":"2026-07-06","su":"A"},"data":"reason_01.CP"},
+ {"period":{"sd":"2026-07-07","su":"M"},"data":"reason_01.CP"}
+],
+"req":[
+ {"period":{"sd":"2026-07-06","su":"M"},"data":"reason_01.CP","status":"REFUSED"},
+ {"period":{"sd":"2026-07-07","su":"M"},"data":"reason_01.CP","status":"ACCEPTED"},
+ {"period":{"sd":"2026-07-07","su":"A"},"data":"reason_01.CP","status":"REQUESTED"}
+]}}]}}`)
+
+	got, _, err := newTestService(server.URL).GetAbsences(july1, july31)
+	if err != nil {
+		t.Fatalf("GetAbsences() error = %v", err)
+	}
+	var summary []string
+	for _, a := range got {
+		summary = append(summary, a.Date+" "+a.Unit+" "+a.Status)
+	}
+	// 06/07: the refused morning does not hide the afternoon recorded on its own.
+	// 07/07: an accepted morning and a pending afternoon make a pending day.
+	if want := []string{"2026-07-06 A ACCEPTED", "2026-07-07 D REQUESTED"}; !reflect.DeepEqual(summary, want) {
+		t.Fatalf("GetAbsences() = %v, want %v", summary, want)
+	}
+}
+
 func TestExpandPeriodSkipsComputedHolidays(t *testing.T) {
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
