@@ -251,10 +251,10 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 				fmt.Printf(" (%.1fh already logged)", float64(alreadySpent)/3600.0)
 			}
 		}
-		if start, err := worklogs[dateStr].NextStart(toLog); err != nil {
-			fmt.Printf(" ⚠️  %v", err)
-		} else {
-			fmt.Printf(" at %s", start[:5])
+		start, overlaps := worklogs[dateStr].NextStart(toLog)
+		fmt.Printf(" at %s", start[:5])
+		if overlaps {
+			fmt.Print(" ⚠️  no free slot, overlaps other worklogs")
 		}
 		fmt.Println()
 	}
@@ -317,10 +317,8 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 		}
 
 		// Log the time right after the day's last worklog, so worklogs never overlap
-		start, err := worklogs[dateStr].NextStart(toLog)
-		if err == nil {
-			_, err = jiraTempoService.LogWorkTime(ticketID, date, start, toLog)
-		}
+		start, _ := worklogs[dateStr].NextStart(toLog)
+		_, err := jiraTempoService.LogWorkTime(ticketID, date, start, toLog)
 		if err != nil {
 			fmt.Printf("❌ %s - Failed: %v\n", displayDate, err)
 			failureCount++

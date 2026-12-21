@@ -2,6 +2,7 @@ package services
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -41,6 +42,7 @@ type AutoFillDayResult struct {
 	TicketSummary string
 	AddedSeconds  int
 	StartTime     string // HH:MM:SS of the added worklog
+	Overlaps      bool   // no free slot was left: the worklog starts at 08:00 over others
 	AlreadyLogged int
 	Error         string
 }
@@ -90,21 +92,30 @@ func (s *JiraTempoService) GetDaysOffForYear(year int) ([]string, error) {
 
 // DayWorklogs sums up the worklogs of one day.
 type DayWorklogs struct {
-	Spent int // seconds logged
-	End   int // when the last worklog ends, in seconds since midnight (0 if none)
+	Spent int      // seconds logged
+	Busy  [][2]int // [start, end) of each worklog, in seconds since midnight
 }
 
-// firstWorklogStart is when the first worklog of a day starts: 08:00.
+// firstWorklogStart is the earliest start of a new worklog: 08:00.
 const firstWorklogStart = 8 * 3600
 
 // NextStart returns the start time (HH:MM:SS) of a new worklog of the given length:
-// right after the last worklog of the day, or at 08:00, so worklogs never overlap.
-func (d DayWorklogs) NextStart(seconds int) (string, error) {
-	start := max(d.End, firstWorklogStart)
-	if start+seconds > 24*3600 {
-		return "", fmt.Errorf("a %s worklog after %s would end after midnight", time.Duration(seconds)*time.Second, clock(start))
+// the first free slot from 08:00 that holds it before midnight, so worklogs do not
+// overlap. When no slot is free, it starts at 08:00 and overlaps is true.
+func (d DayWorklogs) NextStart(seconds int) (start string, overlaps bool) {
+	busy := slices.Clone(d.Busy)
+	slices.SortFunc(busy, func(a, b [2]int) int { return a[0] - b[0] })
+	candidate := firstWorklogStart
+	for _, b := range busy {
+		if candidate+seconds <= b[0] {
+			break
+		}
+		candidate = max(candidate, b[1])
 	}
-	return clock(start), nil
+	if candidate+seconds > 24*3600 {
+		return clock(firstWorklogStart), true
+	}
+	return clock(candidate), false
 }
 
 func clock(seconds int) string {
@@ -125,7 +136,7 @@ func SummarizeWorklogs(worklogs []tempo.Worklog) map[string]DayWorklogs {
 		}
 		day := days[worklog.StartDate]
 		day.Spent += worklog.TimeSpentSeconds
-		day.End = max(day.End, start+worklog.TimeSpentSeconds)
+		day.Busy = append(day.Busy, [2]int{start, start + worklog.TimeSpentSeconds})
 		days[worklog.StartDate] = day
 	}
 	return days
@@ -259,13 +270,9 @@ func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, worklogs
 	result.TicketKey = selectedTicket.Key
 	result.TicketSummary = selectedTicket.Summary()
 	result.AddedSeconds = targetWorkdaySeconds - alreadyLogged
-	startTime, err := dayWorklogs.NextStart(result.AddedSeconds)
-	if err != nil {
-		result.Status = "failed"
-		result.Error = err.Error()
-		return result
-	}
+	startTime, overlaps := dayWorklogs.NextStart(result.AddedSeconds)
 	result.StartTime = startTime
+	result.Overlaps = overlaps
 
 	if dryRun {
 		result.Status = "filled"
