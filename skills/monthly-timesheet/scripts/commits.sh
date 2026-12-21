@@ -3,11 +3,12 @@
 # Worktrees of one repo are listed once. AUTHOR defaults to the global git user.email.
 from=$1; to=$2
 author=${AUTHOR:-$(git config --global user.email)}
+[[ -n $author ]] || { echo "commits.sh: set AUTHOR or the global git user.email" >&2; exit 1; }
 projects=${PROJECTS_DIR:-$HOME/Projects}
-declare -A seen
+seen='|'  # git dirs already listed; no associative array, for Bash 3.2 (macOS)
 for r in "$projects"/*/; do
   common=$(git -C "$r" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || continue
-  [[ -n ${seen[$common]} ]] && continue; seen[$common]=1
+  [[ $seen == *"|$common|"* ]] && continue; seen="$seen$common|"
   # --since filters on the committer date: rebased commits would show up again, so keep the author date.
   out=$(git -C "$r" log --all --author="$author" --since="$from 00:00" \
         --date=format:'%Y-%m-%d %H:%M' --pretty='%ad %s' 2>/dev/null \

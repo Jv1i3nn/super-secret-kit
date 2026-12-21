@@ -394,6 +394,9 @@ Variables utiles aux scripts :
 - ``PROJECTS_DIR`` - Dossier des dépôts git à parcourir (par défaut : ``~/Projects``)
 - ``AUTHOR`` - Auteur des commits à retenir (par défaut : ``git config --global user.email``)
 - ``TZ`` - Fuseau des horaires de session (par défaut : ``Europe/Paris``)
+- ``SSK`` - Binaire ``ssk`` lancé par ``log_plan.py`` (par défaut : ``ssk``)
+
+Tests des scripts : ``python3 -m unittest skills/monthly-timesheet/scripts/test_log_plan.py``
 
 Options communes Jira
 ~~~~~~~~~~~~~~~~~~~~~

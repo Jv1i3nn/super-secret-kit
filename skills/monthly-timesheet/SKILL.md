@@ -62,27 +62,30 @@ Whole hours only, 8h per day, in the user's language:
    - today if the day is not over, and future days,
    - what was left out as personal.
 
-Write the plan and generate the commands:
+Write the plan, then check it and print its commands:
 
 ```bash
 # {"2026-12-01": [["KEY-1", 4], ["KEY-2", 4]], "2026-12-23": [["OFF", 4], ["KEY-1", 4]], "2026-12-24": [["OFF", 8]]}
-python3 $S/plan_to_cmds.py $SCRATCH/plan.json > $SCRATCH/commands.sh
+python3 $S/log_plan.py $SCRATCH/plan.json
 ```
 
-Give the absolute path of `commands.sh` and wait. Apply corrections to `plan.json` and regenerate.
+It refuses a plan with a bad date, a weekend, a bad key, non-whole hours or a day that is not 8h. Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
 
 ## 4. Log and verify (after an explicit go)
 
 ```bash
-while read -r cmd; do echo ">> $cmd"; eval "$cmd" 2>&1 | grep -E '✅|❌|Error:|Already'; done < $SCRATCH/commands.sh > $SCRATCH/run.log
-grep -c Logged $SCRATCH/run.log    # must equal the number of commands
+python3 $S/log_plan.py $SCRATCH/plan.json --run | tee $SCRATCH/run.log
 echo n | ssk logtime --ticket KEY --from FROM --to FROM+14 2>&1 | grep -E '^(📝|✅)'   # expect "✅ No time to log!", per 15-day chunk
 ```
 
-Report entries logged, total hours, hours per ticket, and what the user still has to do in Jira.
+- Each entry must report "Logged Nh" with its own hours; the run stops at the first one that does not and lists what was logged.
+- After a stop: show the user the error and the Tempo state of the day, remove the logged entries from `plan.json` (or turn them into `["LOGGED", h]`), and run again only after their go.
+
+Report entries logged, total hours, hours per ticket (from `run.log`), and what the user still has to do in Jira.
 
 ## Gotchas
 
-- `--hours N` brings the day **up to** N in total; `plan_to_cmds.py` writes cumulative values (3, 5, 8).
+- `--hours N` adds N hours, capped at 8h a day: `log_plan.py` passes each entry's own hours.
 - A partially filled day starts with `["LOGGED", Y]` (Y = hours already in Tempo).
+- `SSK=other-binary` runs another ssk build.
 - Tempo may refuse a Done ticket: move those hours to an open one and ask.
