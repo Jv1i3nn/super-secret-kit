@@ -21,20 +21,17 @@ var leaveReasons = map[string]bool{
 	"01.RJTR": true, // recovery for days worked on rest days
 }
 
-// liveStatuses are the request statuses where the leave still stands: accepted,
-// waiting for approval, or with a cancellation not accepted (yet). Refused,
-// cancelled, neutralized, draft and temporary requests are left out.
-var liveStatuses = map[string]bool{
-	"ACCEPTED":           true,
-	"ACCEPTED_IN_SELF":   true,
-	"REQUESTED":          true,
-	"TO_CONFIRM":         true,
-	"PENDING":            true,
-	"IN_PROGRESS":        true,
-	"WAITING":            true,
-	"CANCEL_PENDING":     true,
-	"CANCEL_IN_PROGRESS": true,
-	"CANCEL_REFUSED":     true,
+// deadStatuses are the request statuses where the leave no longer stands: refused,
+// cancelled, neutralized, draft or temporary. Any other status (accepted, waiting
+// for approval, cancellation not accepted, or a status not known here) keeps the
+// leave, shown with its status so a pending or unknown one can be checked.
+var deadStatuses = map[string]bool{
+	"REFUSED":         true,
+	"CANCELLED":       true,
+	"CANCEL_ACCEPTED": true,
+	"NEUTRALISED":     true, //nolint:misspell // Horoquartz API value
+	"DRAFT":           true,
+	"TEMPORARY":       true,
 }
 
 // Absence is one day (or half-day) of leave found in Horoquartz.
@@ -154,7 +151,7 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 		if reason == "" || strings.HasPrefix(reason, "01.TW") || strings.HasSuffix(reason, ".JF") {
 			return
 		}
-		live := liveStatuses[status]
+		live := !deadStatuses[status]
 		for _, day := range expandPeriod(e.Period, start, end, holidays) {
 			for _, half := range halvesOf(day.Unit) {
 				k := key{day.Date, reason, half}

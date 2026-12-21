@@ -19,6 +19,11 @@ func TestAbsencesRange(t *testing.T) {
 		t.Fatalf("default range = %s..%s, %v; want 2026-02-01..2026-02-28", start, end, err)
 	}
 
+	start, end, err = absencesRange("2027-01-05", "", now)
+	if err != nil || start.Format("2006-01-02") != "2027-01-05" || end.Format("2006-01-02") != "2027-01-31" {
+		t.Fatalf("--from only = %s..%s, %v; want 2027-01-05..2027-01-31", start, end, err)
+	}
+
 	if _, _, err := absencesRange("2026-03-10", "2026-03-01", now); err == nil {
 		t.Fatal("expected an error when --to is before --from")
 	}

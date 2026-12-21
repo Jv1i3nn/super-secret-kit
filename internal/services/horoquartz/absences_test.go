@@ -197,6 +197,21 @@ func TestGetAbsencesMatchesHalfDays(t *testing.T) {
 	}
 }
 
+func TestGetAbsencesKeepsUnknownStatuses(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, `{"status":"SUCCESS","content":{"persons":[{"events":{
+"abs":[{"period":{"sd":"2026-07-06"},"data":"reason_01.CP"}],
+"req":[{"period":{"sd":"2026-07-06","su":"D"},"data":"reason_01.CP","status":"NEW_STATUS"}]}}]}}`)
+
+	got, _, err := newTestService(server.URL).GetAbsences(july1, july31)
+	if err != nil {
+		t.Fatalf("GetAbsences() error = %v", err)
+	}
+	// An unknown status keeps the leave and shows the status, instead of hiding the day.
+	if len(got) != 1 || got[0].Date != "2026-07-06" || got[0].Unit != "D" || got[0].Status != "NEW_STATUS" {
+		t.Fatalf("GetAbsences() = %+v, want 2026-07-06 D NEW_STATUS", got)
+	}
+}
+
 func TestExpandPeriodSkipsComputedHolidays(t *testing.T) {
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)

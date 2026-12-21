@@ -41,7 +41,7 @@ func init() {
 	temporhCmd.AddCommand(absencesCmd)
 
 	absencesCmd.Flags().StringVar(&absencesFrom, "from", "", "start date (YYYY-MM-DD, default: first day of the current month)")
-	absencesCmd.Flags().StringVar(&absencesTo, "to", "", "end date (YYYY-MM-DD, default: last day of the current month)")
+	absencesCmd.Flags().StringVar(&absencesTo, "to", "", "end date (YYYY-MM-DD, default: last day of the --from month)")
 	absencesCmd.Flags().StringVarP(&absencesFormat, "format", "f", "table", "output format (table, json)")
 	absencesCmd.Flags().BoolVarP(&absencesResetCred, "reset-credentials", "r", false, "reset authentication")
 }
@@ -124,7 +124,8 @@ func writeAbsences(w io.Writer, format string, absences []horoquartz.Absence, st
 	return nil
 }
 
-// absencesRange parses --from/--to, defaulting to the month of now.
+// absencesRange parses --from/--to. Without --from, the range is the month of now;
+// without --to, it ends with the month of --from.
 func absencesRange(from, to string, now time.Time) (time.Time, time.Time, error) {
 	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	end := start.AddDate(0, 1, -1)
@@ -133,6 +134,7 @@ func absencesRange(from, to string, now time.Time) (time.Time, time.Time, error)
 		if start, err = time.Parse("2006-01-02", from); err != nil {
 			return start, end, fmt.Errorf("invalid --from date (use YYYY-MM-DD): %w", err)
 		}
+		end = time.Date(start.Year(), start.Month()+1, 0, 0, 0, 0, 0, time.UTC) // end of the --from month
 	}
 	if to != "" {
 		if end, err = time.Parse("2006-01-02", to); err != nil {
