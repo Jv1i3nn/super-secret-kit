@@ -12,9 +12,9 @@ while IFS= read -r git; do
   [[ $seen == *"|$common|"* ]] && continue; seen="$seen$common|"
   author=${AUTHOR:-$(git -C "$r" config user.email)}
   if [[ -z $author ]]; then echo "commits.sh: no AUTHOR and no git user.email in $r, skipped" >&2; continue; fi
-  # --author is a regex substring match: keep only the exact email. Branches and tags only: --all lists stashes.
+  # --author matches a substring (a regex without --fixed-strings, e.g. with a +): keep only the exact email. Branches and tags only: --all lists stashes.
   # --since filters on the committer date: rebased commits would show up again, so keep the author date.
-  out=$(git -C "$r" log --branches --remotes --tags --author="$author" --since="$from 00:00" \
+  out=$(git -C "$r" log --branches --remotes --tags --fixed-strings --author="$author" --since="$from 00:00" \
         --date=format:'%Y-%m-%d %H:%M' --pretty='%ad%x09%ae%x09%s' 2>/dev/null \
         | awk -F'\t' -v from="$from" -v to="$to" -v a="$author" \
             'substr($1, 1, 10) >= from && substr($1, 1, 10) <= to && tolower($2) == tolower(a) { print $1 " " $3 }' \

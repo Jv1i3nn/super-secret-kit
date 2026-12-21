@@ -22,8 +22,8 @@ ssk temporh absences --from FROM --to END < /dev/null     # leave declared in Ho
 ```
 
 Tempo state:
-- `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk.
-- Hours already logged are shown as `3h` when whole, and with one decimal otherwise: `2.0h` can be 1h58. For a value with a decimal, write `["LOGGED", shown − 0.1]` (e.g. `2.0h` → `1.9`) and round the last entry up: ssk caps it to what is left, so the day ends at exactly 8h.
+- `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk: never plan it. If a `⏭` day has work traces or leave in Horoquartz (e.g. a holiday worked at the company), ask the user instead.
+- A partially filled day starts with `["LOGGED", Y]`, Y copied as ssk shows it: `3h` → `3`, `2.5h` → `2.5`, `2.0h` → `2.0` (with a decimal, ssk rounded it: 2.0h can be 1h58). After a value with a decimal, the last entry fills the rest of the day: give it the remaining hours rounded up (`2.0` + 3 + 3), never a leave entry.
 - Only plan days that are not full. Never touch a day already at 8h.
 - `--from/--to` covers 15 days at most: split the month.
 - Never pipe an answer (`echo n |`) into ssk: on a first run it would be saved as the Tempo token. If ssk asks for credentials, stop and let the user run `ssk logtime` once by hand.
@@ -72,7 +72,7 @@ Write the plan, then check it and print its commands:
 python3 $S/log_plan.py $SCRATCH/plan.json
 ```
 
-It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With a fractional LOGGED, the last entry is rounded up and ssk caps it (never a leave entry). Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
+It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With a rounded LOGGED, the last entry fills the rest of the day. Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
 
 ## 4. Log and verify (after an explicit go)
 
@@ -89,6 +89,5 @@ Report entries logged, total hours, hours per ticket (end of `run.log`), and wha
 ## Gotchas
 
 - `--hours N` adds N hours, capped at 8h a day: `log_plan.py` passes each entry's own hours.
-- A partially filled day starts with `["LOGGED", Y]` (Y = hours already in Tempo).
 - `SSK=other-binary` runs another ssk build.
 - Tempo may refuse a Done ticket: move those hours to an open one and ask.
