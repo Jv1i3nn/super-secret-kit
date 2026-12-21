@@ -2,12 +2,10 @@
 """Per-day summary of Claude Code sessions (all projects) between FROM and TO (YYYY-MM-DD, inclusive).
 
 For each day and session: time span, project, branches, Jira keys seen, first prompts.
-Times are shown in TZ (default Europe/Paris)."""
+Times are shown in the local time zone (TZ applies)."""
 import collections, glob, json, os, re, sys
 from datetime import date, datetime
-from zoneinfo import ZoneInfo
 
-TZ = ZoneInfo(os.environ.get('TZ') or 'Europe/Paris')
 TK = re.compile(r'\b[A-Z][A-Z0-9]+-\d+\b')  # Jira keys
 HOME_PREFIX = os.path.expanduser('~').replace('/', '-')
 start, end = (date.fromisoformat(a) for a in sys.argv[1:3])
@@ -27,7 +25,7 @@ for f in glob.glob(os.path.expanduser('~/.claude/projects/*/*.jsonl')):
         ts = o.get('timestamp')
         if not ts:
             continue
-        t = datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone(TZ)
+        t = datetime.fromisoformat(ts.replace('Z', '+00:00')).astimezone()
         if not start <= t.date() <= end:
             continue
         d = per[t.date()]

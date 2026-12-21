@@ -393,7 +393,7 @@ Variables utiles aux scripts :
 
 - ``PROJECTS_DIR`` - Dossier des dépôts git à parcourir (par défaut : ``~/Projects``)
 - ``AUTHOR`` - Auteur des commits à retenir (par défaut : ``git config --global user.email``)
-- ``TZ`` - Fuseau des horaires de session (par défaut : ``Europe/Paris``)
+- ``TZ`` - Fuseau des horaires de session (par défaut : celui du système)
 - ``SSK`` - Binaire ``ssk`` lancé par ``log_plan.py`` (par défaut : ``ssk``)
 
 Tests des scripts : ``python3 -m unittest skills/monthly-timesheet/scripts/test_log_plan.py``
@@ -690,14 +690,14 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 - ``--start-morning``, ``--start-afternoon``, ``--end-morning``, ``--end-afternoon`` - Préciser les demi-journées aux limites d’une période
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
 
-Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes acceptées, en attente ou dont l’annulation n’est pas acceptée sont affichées ; les demandes refusées, annulées ou neutralisées ne le sont pas. Le télétravail et les jours fériés sont ignorés, et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
+Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes refusées, annulées, neutralisées, en brouillon ou temporaires sont ignorées ; toutes les autres (acceptées, en attente, annulation non acceptée, statut inconnu) sont affichées avec leur statut. Un refus ou une annulation ne masque que la demi-journée concernée. Le télétravail et les jours fériés sont ignorés, et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
 
 .. code-block:: bash
 
    ssk temporh absences
    ssk temporh absences --from 2026-12-01 --to 2026-12-31 --format json
 
-- ``--from <date>`` et ``--to <date>`` - Période (par défaut : le mois en cours)
+- ``--from <date>`` et ``--to <date>`` - Période (par défaut : le mois en cours ; avec ``--from`` seul, jusqu’à la fin de son mois)
 - ``--format <format>`` ou ``-f`` - ``table`` ou ``json``
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
 
