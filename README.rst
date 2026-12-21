@@ -392,7 +392,7 @@ Les règles propres à chacun (quel travail va sur quel ticket, ce qui est perso
 Variables utiles aux scripts :
 
 - ``PROJECTS_DIR`` - Dossier des dépôts git à parcourir (par défaut : ``~/Projects``)
-- ``AUTHOR`` - Auteur des commits à retenir (par défaut : ``git config --global user.email``)
+- ``AUTHOR`` - Email exact de l’auteur des commits (par défaut : ``user.email`` de chaque dépôt)
 - ``TZ`` - Fuseau des horaires de session (par défaut : celui du système)
 - ``SSK`` - Binaire ``ssk`` lancé par ``log_plan.py`` (par défaut : ``ssk``)
 

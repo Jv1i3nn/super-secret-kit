@@ -41,6 +41,8 @@ def check(plan):
     commands = []
     for day, entries in sorted(plan.items()):
         try:
+            if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):  # fromisoformat also takes 20261201, 2026-W49-3
+                raise ValueError
             weekday = date.fromisoformat(day).weekday()
         except (TypeError, ValueError):
             raise ValueError(f'{day!r}: not a YYYY-MM-DD date')
@@ -70,6 +72,8 @@ def check(plan):
             # Only the last entry may be capped, and only by less than an hour (rounded up).
             if expected <= 0 or hours - expected >= 1 or (expected < hours and i != len(entries) - 1):
                 raise ValueError(f'{day}: more than 8h planned')
+            if expected < hours and ticket == 'OFF':
+                raise ValueError(f'{day}: leave would be cut to {expected:g}h, put OFF before the work entries')
             left -= expected
             commands.append((day, ticket, expected, ['logtime', '--no-confirmation', '--day', day, *target, '--hours', str(hours)]))
         if left > 0:
@@ -90,8 +94,8 @@ def main():
             continue
         out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         logged = [float(h) for h in LOGGED.findall(out.stdout)]
-        # ssk prints one decimal: 2.25h shows as 2.2 or 2.3.
-        if out.returncode != 0 or '❌' in out.stdout or len(logged) != 1 or abs(logged[0] - hours) > 0.051:
+        # ssk prints one decimal and the plan's LOGGED is rounded too: allow 0.1h either way.
+        if out.returncode != 0 or '❌' in out.stdout or len(logged) != 1 or abs(logged[0] - hours) > 0.11:
             if logged:  # logged, but not what the plan expected
                 done.append(f'{day} {ticket} {sum(logged):g}h (planned {hours:g}h)')
             print(f'STOP {day} {ticket} {hours:g}h: {shlex.join(cmd)}\n{out.stdout}{out.stderr}', file=sys.stderr)

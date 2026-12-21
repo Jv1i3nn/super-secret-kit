@@ -4,6 +4,7 @@
 # AUTHOR defaults to the user.email in effect in each repo (includeIf rules apply).
 from=$1; to=$2
 projects=${PROJECTS_DIR:-$HOME/Projects}
+real=$(cd "$projects" 2>/dev/null && pwd -P)  # git gives resolved paths when PROJECTS_DIR is a symlink
 seen='|'  # git dirs already listed; no associative array, for Bash 3.2 (macOS)
 while IFS= read -r git; do
   r=$(dirname "$git")
@@ -11,10 +12,13 @@ while IFS= read -r git; do
   [[ $seen == *"|$common|"* ]] && continue; seen="$seen$common|"
   author=${AUTHOR:-$(git -C "$r" config user.email)}
   if [[ -z $author ]]; then echo "commits.sh: no AUTHOR and no git user.email in $r, skipped" >&2; continue; fi
+  # --author is a regex substring match: keep only the exact email.
   # --since filters on the committer date: rebased commits would show up again, so keep the author date.
   out=$(git -C "$r" log --all --author="$author" --since="$from 00:00" \
-        --date=format:'%Y-%m-%d %H:%M' --pretty='%ad %s' 2>/dev/null \
-        | awk -v from="$from" -v to="$to" '$1 >= from && $1 <= to' | sort -u | cut -c6-145)
-  main=$(dirname "$common")  # the main worktree names the repo
+        --date=format:'%Y-%m-%d %H:%M' --pretty='%ad%x09%ae%x09%s' 2>/dev/null \
+        | awk -F'\t' -v from="$from" -v to="$to" -v a="$author" \
+            'substr($1, 1, 10) >= from && substr($1, 1, 10) <= to && tolower($2) == tolower(a) { print $1 " " $3 }' \
+        | sort -u | cut -c6-145)
+  main=$(dirname "$common"); main=${main#"$real"/}  # the main worktree names the repo
   if [[ -n $out ]]; then printf '## %s\n%s\n' "${main#"$projects"/}" "$out"; fi
-done < <(find "$projects" -mindepth 2 -maxdepth 3 -name .git -not -path '*/node_modules/*' 2>/dev/null | sort)
+done < <(find -H "$projects" -mindepth 2 -maxdepth 3 -name .git -not -path '*/node_modules/*' 2>/dev/null | sort)

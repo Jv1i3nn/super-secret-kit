@@ -72,6 +72,9 @@ class CheckTest(unittest.TestCase):
                      {'2026-12-01': [['KEY-1; rm -rf ~', 8]]},
                      {'2026-12-01': [['key-1', 8]]},
                      {'2026-12-01 --off': [['KEY-1', 8]]},
+                     {'20261201': [['KEY-1', 8]]},                          # date aliases
+                     {'2026-W49-2': [['KEY-1', 8]]},
+                     {'2026-12-01': [['LOGGED', 0.5], ['KEY-1', 4], ['OFF', 4]]},  # leave cut to 3.5h
                      {'2026-12-05': [['KEY-1', 8]]},                        # Saturday
                      {'2026-12-01': []},
                      {'2026-12-01': [['KEY-1']]},
@@ -121,6 +124,12 @@ class RunTest(unittest.TestCase):
         self.assertLogged({'2026-12-01': [['LOGGED', 2.5], ['KEY-1', 3], ['KEY-2', 3]]},
                           {'2026-12-01': [['OLD-1', 2.5], ['KEY-1', 3], ['KEY-2', 2.5]]},
                           tempo={'2026-12-01': [['OLD-1', 2.5]]})
+
+    def test_rounded_hours_already_logged(self):
+        # Tempo holds 33 min, shown by ssk as 0.6h: KEY-2 gets 3.45h, printed 3.5h.
+        self.assertLogged({'2026-12-01': [['LOGGED', 0.6], ['KEY-1', 4], ['KEY-2', 4]]},
+                          {'2026-12-01': [['OLD-1', 0.55], ['KEY-1', 4], ['KEY-2', 3.45]]},
+                          tempo={'2026-12-01': [['OLD-1', 0.55]]})
 
     def test_several_days_and_ticket_totals(self):
         out = self.assertLogged({'2026-12-01': [['KEY-1', 5], ['KEY-2', 3]], '2026-12-02': [['KEY-1', 8]]},

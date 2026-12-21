@@ -33,7 +33,7 @@ Leave:
 - Query up to the end of the month: leave already planned for later in the month is entered too.
 - `⚠️  Motif non compté comme congé` on stderr is an unknown reason (training, trip…): ask, never count it as leave yourself.
 - If a browser opens, the Horoquartz session expired: the user logs in, the command then goes on.
-- Full day → `["OFF", 8]`; half day → `["OFF", 4]` plus 4h of work.
+- Full day → `["OFF", 8]`; half day → `["OFF", 4]` first, then 4h of work.
 
 Read `sessions.txt` and `commits.txt` in full before mapping.
 
@@ -71,7 +71,7 @@ Write the plan, then check it and print its commands:
 python3 $S/log_plan.py $SCRATCH/plan.json
 ```
 
-It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With fractional hours already in Tempo (`["LOGGED", 2.5]`), round the last entry up: ssk caps it. Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
+It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With fractional hours already in Tempo (`["LOGGED", 2.5]`), round the last entry up: ssk caps it (never a leave entry). Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
 
 ## 4. Log and verify (after an explicit go)
 
