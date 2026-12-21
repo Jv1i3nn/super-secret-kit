@@ -377,6 +377,24 @@ Compléter automatiquement les jours récents qui n'atteignent pas 8h dans Tempo
 
 - ``--dry-run`` - Afficher ce qui serait complété sans créer de worklogs Tempo
 
+Skill Claude Code ``monthly-timesheet``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Le dossier ``skills/monthly-timesheet`` contient une skill Claude Code qui prépare la saisie Tempo d'un mois. Elle reconstitue le travail jour par jour à partir des sessions Claude Code et des commits git, ajoute les congés de ``ssk temporh absences``, propose les tickets et les heures, puis lance ``ssk logtime`` une fois la proposition validée.
+
+.. code-block:: bash
+
+   # Installer la skill pour l'utilisateur courant
+   ln -s "$PWD/skills/monthly-timesheet" ~/.claude/skills/monthly-timesheet
+
+Les règles propres à chacun (quel travail va sur quel ticket, ce qui est personnel, conventions de création des tickets) se décrivent en Markdown dans ``~/.ssk/timesheet-rules.md``, hors du dépôt. Sans ce fichier, la skill les demande.
+
+Variables utiles aux scripts :
+
+- ``PROJECTS_DIR`` - Dossier des dépôts git à parcourir (par défaut : ``~/Projects``)
+- ``AUTHOR`` - Auteur des commits à retenir (par défaut : ``git config --global user.email``)
+- ``TZ`` - Fuseau des horaires de session (par défaut : ``Europe/Paris``)
+
 Options communes Jira
 ~~~~~~~~~~~~~~~~~~~~~
 
@@ -1038,6 +1056,8 @@ Structure du projet
    ├── scripts/
    │   ├── postinst           # Post-installation Debian
    │   └── postinstall.macos  # Post-installation macOS
+   ├── skills/
+   │   └── monthly-timesheet/ # Skill Claude Code de saisie Tempo mensuelle
    ├── build/                 # Artefacts des packages (générés)
    ├── bin/                   # Binaires et packages (générés)
    ├── main.go                # Point d’entrée
