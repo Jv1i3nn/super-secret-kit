@@ -209,7 +209,7 @@ Pour une utilisation automatisée sans entrée interactive, configurez l'URL à 
 URL Horoquartz
 --------------
 
-Les commandes ``ssk temporh`` (compteurs, télétravail, CP, RTT et récupération) demandent aussi leur URL à la première utilisation et l'enregistrent dans le même fichier ``~/.ssk/.env`` :
+Les commandes ``ssk temporh`` (compteurs, télétravail, CP, RTT, récupération et liste des congés) demandent aussi leur URL à la première utilisation et l'enregistrent dans le même fichier ``~/.ssk/.env`` :
 
 .. code-block:: dotenv
 
@@ -376,6 +376,27 @@ Compléter automatiquement les jours récents qui n'atteignent pas 8h dans Tempo
 **Options disponibles :**
 
 - ``--dry-run`` - Afficher ce qui serait complété sans créer de worklogs Tempo
+
+Skill Claude Code ``monthly-timesheet``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Le dossier ``skills/monthly-timesheet`` contient une skill Claude Code qui prépare la saisie Tempo d'un mois. Elle reconstitue le travail jour par jour à partir des sessions Claude Code et des commits git, ajoute les congés de ``ssk temporh absences``, propose les tickets et les heures, puis lance ``ssk logtime`` une fois la proposition validée.
+
+.. code-block:: bash
+
+   # Installer la skill pour l'utilisateur courant
+   ln -s "$PWD/skills/monthly-timesheet" ~/.claude/skills/monthly-timesheet
+
+Les règles propres à chacun (quel travail va sur quel ticket, ce qui est personnel, conventions de création des tickets) se décrivent en Markdown dans ``~/.ssk/timesheet-rules.md``, hors du dépôt. Sans ce fichier, la skill les demande.
+
+Variables utiles aux scripts :
+
+- ``PROJECTS_DIR`` - Dossier des dépôts git à parcourir (par défaut : ``~/Projects``)
+- ``AUTHOR`` - Email exact de l’auteur des commits (par défaut : ``user.email`` de chaque dépôt)
+- ``TZ`` - Fuseau des horaires de session (par défaut : celui du système)
+- ``SSK`` - Binaire ``ssk`` lancé par ``log_plan.py`` (par défaut : ``ssk``)
+
+Tests des scripts : ``python3 -m unittest skills/monthly-timesheet/scripts/test_log_plan.py``
 
 Options communes Jira
 ~~~~~~~~~~~~~~~~~~~~~
@@ -667,6 +688,17 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 - ``--start <date>`` ou ``-s`` et ``--end <date>`` ou ``-e`` - Une période
 - ``--morning`` ou ``-m`` / ``--afternoon`` ou ``-a`` - Une demi-journée
 - ``--start-morning``, ``--start-afternoon``, ``--end-morning``, ``--end-afternoon`` - Préciser les demi-journées aux limites d’une période
+- ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
+
+Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes refusées, annulées, neutralisées, en brouillon ou temporaires sont ignorées ; toutes les autres (acceptées, en attente, annulation non acceptée, statut inconnu) sont affichées avec leur statut. Un refus ou une annulation ne masque que la demi-journée concernée. Le télétravail et les jours fériés sont ignorés (fériés passés : ceux de Horoquartz ; fériés à venir : les fériés légaux calculés, donc un congé posé sur un lundi de Pentecôte travaillé n'apparaît qu'une fois ce jour passé), et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
+
+.. code-block:: bash
+
+   ssk temporh absences
+   ssk temporh absences --from 2026-12-01 --to 2026-12-31 --format json
+
+- ``--from <date>`` et ``--to <date>`` - Période (par défaut : le mois en cours ; avec ``--from`` seul, jusqu’à la fin de son mois)
+- ``--format <format>`` ou ``-f`` - ``table`` ou ``json``
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
 
 ``cse advent``
@@ -1011,6 +1043,7 @@ Structure du projet
    │   ├── temporh.go         # Compteurs Horoquartz
    │   ├── temporh_telework.go # Télétravail
    │   ├── temporh_requests.go # CP, RTT et récupération
+   │   ├── temporh_absences.go # Liste des congés
    │   ├── arkevia.go         # Documents Arkevia
    │   ├── freedom.go         # Décompte calendaire et ouvré
    │   └── list.go            # Liste des commandes et alias
@@ -1026,6 +1059,8 @@ Structure du projet
    ├── scripts/
    │   ├── postinst           # Post-installation Debian
    │   └── postinstall.macos  # Post-installation macOS
+   ├── skills/
+   │   └── monthly-timesheet/ # Skill Claude Code de saisie Tempo mensuelle
    ├── build/                 # Artefacts des packages (générés)
    ├── bin/                   # Binaires et packages (générés)
    ├── main.go                # Point d’entrée
@@ -1060,6 +1095,7 @@ SSK supporte les alias de commandes pour une utilisation plus rapide :
 - ``temporh cp`` → ``conge``, ``conges``, ``add-cp``
 - ``temporh rtt`` → ``add-rtt``
 - ``temporh recup`` → ``recovery``, ``add-recup``
+- ``temporh absences`` → ``leaves``, ``list-absences``
 
 =============
 Style de code

@@ -193,7 +193,7 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 
 	// Get holidays and existing worklogs
 	fmt.Println("📅 Fetching holidays and existing worklogs...")
-	daysOff, err := jiraTempoService.GetDaysOffForCurrentYear()
+	daysOff, err := jiraTempoService.GetDaysOffForDates(dates) // a range can be in another year than today
 	if err != nil {
 		return fmt.Errorf("failed to get holidays: %w", err)
 	}

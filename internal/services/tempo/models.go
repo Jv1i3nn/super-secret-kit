@@ -12,7 +12,10 @@ type Worklog struct {
 
 // WorklogResponse represents the response from Tempo worklog API
 type WorklogResponse struct {
-	Results []Worklog `json:"results"`
+	Results  []Worklog `json:"results"`
+	Metadata struct {
+		Next string `json:"next"` // URL of the next page, empty on the last one
+	} `json:"metadata"`
 }
 
 // Holiday represents a day off from the holiday calendar

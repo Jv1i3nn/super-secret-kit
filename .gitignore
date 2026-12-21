@@ -37,3 +37,6 @@ jira-artifacts/
 .idea
 .serena/
 .tokensave/
+
+# Python bytecode (skill scripts and their tests)
+__pycache__/

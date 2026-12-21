@@ -1,11 +1,47 @@
 package services
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"reflect"
 	"testing"
 	"time"
 
+	"ssk/internal/models"
 	"ssk/internal/services/jira"
+	"ssk/internal/services/tempo"
 )
+
+func TestGetDaysOffForDatesUsesTheYearOfEachDate(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("year") {
+		case "2026":
+			_, _ = w.Write([]byte(`{"results":[{"date":"2026-12-25"}]}`))
+		case "2027":
+			_, _ = w.Write([]byte(`{"results":[{"date":"2027-01-01"}]}`))
+		default:
+			t.Errorf("unexpected year in %s", r.URL)
+		}
+	}))
+	defer server.Close()
+
+	s := &JiraTempoService{tempoClient: tempo.NewClient(server.URL, &models.Credentials{Username: "token"})}
+	// Filling late December from January: Christmas must still be a day off.
+	got, err := s.GetDaysOffForDates([]time.Time{
+		time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC),
+		time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("GetDaysOffForDates() error = %v", err)
+	}
+	if want := []string{"2026-12-25", "2027-01-01"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("GetDaysOffForDates() = %v, want %v", got, want)
+	}
+	if !IsDayOff(time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC), got) {
+		t.Fatal("2026-12-25 should be a day off")
+	}
+}
 
 func TestBuildAutoFillDateWindow(t *testing.T) {
 	now := time.Date(2026, 4, 2, 15, 30, 0, 0, time.UTC)
