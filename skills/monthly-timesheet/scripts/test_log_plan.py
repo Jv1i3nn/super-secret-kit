@@ -196,6 +196,13 @@ class RunTest(unittest.TestCase):
         self.assertEqual(after, {'2026-12-01': secs([['KEY-1', 3]])})
         self.assertIn('KEY-1 3h (overlaps other worklogs: move it in Tempo)', out.stderr)
 
+    def test_overlap_stop_lists_the_hours_ssk_logged(self):
+        # Tempo gained 1h since the preview: ssk caps KEY-1 to 5h, logged over other worklogs.
+        out, _, _ = self.run_plan({'2026-12-01': [['LOGGED', 2], ['KEY-1', 6]]},
+                                  tempo={'2026-12-01': [['OLD-1', 3]]}, OVERLAP_TICKET='KEY-1')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('KEY-1 5h (overlaps other worklogs: move it in Tempo)', out.stderr)
+
     def test_stops_on_a_day_already_full(self):
         out, calls, after = self.run_plan({'2026-12-01': [['KEY-1', 8]], '2026-12-02': [['KEY-2', 8]]},
                                           tempo={'2026-12-01': [['OLD-1', 8]]})

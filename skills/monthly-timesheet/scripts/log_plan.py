@@ -98,7 +98,7 @@ def main():
         if logged_hours(out.stdout, out.returncode, hours) is None:
             logged = LOGGED.findall(out.stdout)
             if OVERLAP.search(out.stdout):  # logged, but over other worklogs
-                done.append(f'{day} {ticket} {hours}h (overlaps other worklogs: move it in Tempo)')
+                done.append(f'{day} {ticket} {sum(map(float, logged)):g}h (overlaps other worklogs: move it in Tempo)')
             elif logged:  # logged, but not what the plan expected
                 done.append(f'{day} {ticket} {sum(map(float, logged)):g}h (planned {hours}h)')
             print(f'STOP {day} {ticket} {hours}h: {shlex.join(cmd)}\n{out.stdout}{out.stderr}', file=sys.stderr)
