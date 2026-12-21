@@ -20,7 +20,8 @@ from collections import Counter
 from datetime import date
 
 KEY = re.compile(r'[A-Z][A-Z0-9]+-\d+')
-LOGGED = re.compile(r'✅ \S+ - Logged ([\d.]+)h')
+LOGGED = re.compile(r'^✅ \S+ - Logged ([\d.]+)h', re.M)
+FAILED = re.compile(r'^❌', re.M)  # not in a ticket title ssk prints
 
 
 def no_duplicate_days(pairs):
@@ -95,7 +96,7 @@ def main():
         out = subprocess.run(cmd, capture_output=True, text=True, stdin=subprocess.DEVNULL)
         logged = [float(h) for h in LOGGED.findall(out.stdout)]
         # ssk prints one decimal and the plan's LOGGED is rounded too: allow 0.1h either way.
-        if out.returncode != 0 or '❌' in out.stdout or len(logged) != 1 or abs(logged[0] - hours) > 0.11:
+        if out.returncode != 0 or FAILED.search(out.stdout) or len(logged) != 1 or abs(logged[0] - hours) > 0.11:
             if logged:  # logged, but not what the plan expected
                 done.append(f'{day} {ticket} {sum(logged):g}h (planned {hours:g}h)')
             print(f'STOP {day} {ticket} {hours:g}h: {shlex.join(cmd)}\n{out.stdout}{out.stderr}', file=sys.stderr)

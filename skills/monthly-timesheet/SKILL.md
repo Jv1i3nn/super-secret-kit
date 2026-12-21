@@ -17,12 +17,13 @@ Run in parallel (FROM/TO = YYYY-MM-DD, TO = today at most, END = last day of the
 ```bash
 python3 $S/sessions.py FROM TO > $SCRATCH/sessions.txt    # every Claude Code project
 $S/commits.sh FROM TO > $SCRATCH/commits.txt              # repos up to 2 levels under ~/Projects (PROJECTS_DIR), worktrees deduped
-ssk logtime --ticket KEY --from FROM --to FROM+14 < /dev/null 2>&1 | grep -E '^(📝|⏭|✅)|rror'   # Tempo state; KEY = any valid ticket, nothing is logged
+ssk logtime --ticket KEY --from FROM --to FROM+14 < /dev/null 2>&1 | grep -E '^(📝|⏭|✅|✓)|rror'   # Tempo state; KEY = any valid ticket, nothing is logged
 ssk temporh absences --from FROM --to END < /dev/null     # leave declared in Horoquartz
 ```
 
 Tempo state:
-- `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `⏭` = weekend or holiday, skipped by ssk.
+- `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk.
+- Hours already logged are shown as `3h` when whole, and with one decimal otherwise: `2.0h` can be 1h58. For a value with a decimal, write `["LOGGED", shown − 0.1]` (e.g. `2.0h` → `1.9`) and round the last entry up: ssk caps it to what is left, so the day ends at exactly 8h.
 - Only plan days that are not full. Never touch a day already at 8h.
 - `--from/--to` covers 15 days at most: split the month.
 - Never pipe an answer (`echo n |`) into ssk: on a first run it would be saved as the Tempo token. If ssk asks for credentials, stop and let the user run `ssk logtime` once by hand.
@@ -71,7 +72,7 @@ Write the plan, then check it and print its commands:
 python3 $S/log_plan.py $SCRATCH/plan.json
 ```
 
-It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With fractional hours already in Tempo (`["LOGGED", 2.5]`), round the last entry up: ssk caps it (never a leave entry). Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
+It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole hours or a day that is not 8h. With a fractional LOGGED, the last entry is rounded up and ssk caps it (never a leave entry). Give the absolute path of `plan.json` and wait. Apply corrections to `plan.json` and check again.
 
 ## 4. Log and verify (after an explicit go)
 

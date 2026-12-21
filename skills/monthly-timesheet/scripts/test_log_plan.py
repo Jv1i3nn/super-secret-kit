@@ -28,6 +28,7 @@ if ticket == os.environ.get('FAIL_TICKET'):
     sys.exit(0)  # ssk still exits 0
 tempo.setdefault(day, []).append([ticket, to_log])
 json.dump(tempo, open(os.environ['TEMPO'], 'w'))
+print(f'📋 Ticket: {ticket}\\n   {os.environ.get("TITLE", "")}')
 print(f'✅ {day} - Logged {to_log:.1f}h')
 '''
 
@@ -130,6 +131,16 @@ class RunTest(unittest.TestCase):
         self.assertLogged({'2026-12-01': [['LOGGED', 0.6], ['KEY-1', 4], ['KEY-2', 4]]},
                           {'2026-12-01': [['OLD-1', 0.55], ['KEY-1', 4], ['KEY-2', 3.45]]},
                           tempo={'2026-12-01': [['OLD-1', 0.55]]})
+
+    def test_almost_whole_hours_already_logged(self):
+        # Tempo holds about 1h58, shown by ssk as 2.0h: LOGGED 1.9, the last entry rounded up fills the day.
+        self.assertLogged({'2026-12-01': [['LOGGED', 1.9], ['KEY-1', 7]]},
+                          {'2026-12-01': [['OLD-1', 1.96875], ['KEY-1', 6.03125]]},
+                          tempo={'2026-12-01': [['OLD-1', 1.96875]]})
+
+    def test_cross_in_a_ticket_title_is_not_a_failure(self):
+        out, _, _ = self.run_plan({'2026-12-01': [['KEY-1', 4], ['KEY-2', 4]]}, TITLE='❌ Broken login')
+        self.assertEqual(out.returncode, 0, out.stderr)
 
     def test_several_days_and_ticket_totals(self):
         out = self.assertLogged({'2026-12-01': [['KEY-1', 5], ['KEY-2', 3]], '2026-12-02': [['KEY-1', 8]]},
