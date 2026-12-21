@@ -34,7 +34,7 @@ Leave:
 - Query up to the end of the month: leave already planned for later in the month is entered too.
 - `⚠️  Motif non compté comme congé` on stderr is an unknown reason (training, trip…): ask, never count it as leave yourself.
 - If a browser opens, the Horoquartz session expired: the user logs in, the command then goes on.
-- Full day → `["OFF", 8]`; half day → `["OFF", 4]` first, then 4h of work.
+- Full day → `["OFF", 8]`; half day → `["OFF", 4]` first (after `LOGGED` if the day is partly logged), then 4h of work. Two half-days on one date, even with different reasons (CP morning, RTT afternoon), are a full day: `["OFF", 8]`.
 
 Read `sessions.txt` and `commits.txt` in full before mapping.
 
