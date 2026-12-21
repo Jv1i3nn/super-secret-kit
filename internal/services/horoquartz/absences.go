@@ -137,7 +137,15 @@ func absencesFromEvents(events *EventsResponse, start, end time.Time) ([]Absence
 	halves := map[key]*Absence{}
 	cancelled := map[key]bool{}
 	unknownSet := map[string]bool{}
-	holidays := frenchHolidays(start.Year(), end.Year())
+	// Past holidays come from the JF events of Horoquartz, which follow the employer
+	// (e.g. a worked Whit Monday); upcoming ones are not listed yet, so they are computed.
+	holidays := map[string]bool{}
+	today := now().Format(dateLayout)
+	for day := range frenchHolidays(start.Year(), end.Year()) {
+		if day >= today {
+			holidays[day] = true
+		}
+	}
 	for _, person := range events.Content.Persons {
 		for _, e := range person.Events.Abs {
 			if strings.HasSuffix(e.Data, ".JF") {
@@ -281,6 +289,9 @@ func dayUnit(p eventPeriod, isFirst, isLast bool) string {
 	}
 	return "D"
 }
+
+// now is replaced in tests.
+var now = time.Now
 
 // frenchHolidays returns the French public holidays (YYYY-MM-DD) of the given years.
 // Horoquartz only lists holidays as events once they are past, so they are computed.

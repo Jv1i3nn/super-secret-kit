@@ -212,6 +212,31 @@ func TestGetAbsencesKeepsUnknownStatuses(t *testing.T) {
 	}
 }
 
+func TestGetAbsencesPastHolidaysFollowHoroquartz(t *testing.T) {
+	server := newEventsServer(t, http.StatusOK, `{"status":"SUCCESS","content":{"persons":[{"events":{
+"abs":[{"period":{"sd":"2026-07-13","ed":"2026-07-17"},"data":"reason_01.CP"}]}}]}}`)
+	service := newTestService(server.URL)
+	defer func() { now = time.Now }()
+
+	count := func() int {
+		got, _, err := service.GetAbsences(july1, july31)
+		if err != nil {
+			t.Fatalf("GetAbsences() error = %v", err)
+		}
+		return len(got)
+	}
+	// Before 14/07, Horoquartz does not list it yet: the computed holiday is skipped.
+	now = func() time.Time { return time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC) }
+	if n := count(); n != 4 {
+		t.Fatalf("upcoming week with 14/07 = %d days, want 4", n)
+	}
+	// Once past, only a JF event makes it a holiday (none here, e.g. a worked day).
+	now = func() time.Time { return time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC) }
+	if n := count(); n != 5 {
+		t.Fatalf("past week without a JF event = %d days, want 5", n)
+	}
+}
+
 func TestExpandPeriodSkipsComputedHolidays(t *testing.T) {
 	start := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	end := time.Date(2026, 12, 31, 0, 0, 0, 0, time.UTC)
