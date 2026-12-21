@@ -14,7 +14,7 @@ def ssk_logtime(spent, hours):
     it adds N hours capped at 8h (calculateTimeToLog), in whole seconds, and prints
     float64(seconds)/3600 with %.1f. A full day prints nothing."""
     to_log = min(hours * 3600, 8 * 3600 - spent)
-    return (to_log, f'✅ 01/12/2026 - Logged {to_log / 3600:.1f}h\n') if to_log > 0 else (0, '')
+    return (to_log, f'✅ 01/12/2026 - Logged {to_log / 3600:.1f}h at 08:00\n') if to_log > 0 else (0, '')
 
 
 def shown(spent):

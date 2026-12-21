@@ -40,6 +40,7 @@ type AutoFillDayResult struct {
 	TicketKey     string
 	TicketSummary string
 	AddedSeconds  int
+	StartTime     string // HH:MM:SS of the added worklog
 	AlreadyLogged int
 	Error         string
 }
@@ -87,21 +88,56 @@ func (s *JiraTempoService) GetDaysOffForYear(year int) ([]string, error) {
 	return s.tempoClient.GetDaysOffForYear(year)
 }
 
-// GetTimeAlreadySpentByDay calculates time already logged per day
-func (s *JiraTempoService) GetTimeAlreadySpentByDay(from, to time.Time) (map[string]int, error) {
+// DayWorklogs sums up the worklogs of one day.
+type DayWorklogs struct {
+	Spent int // seconds logged
+	End   int // when the last worklog ends, in seconds since midnight (0 if none)
+}
+
+// firstWorklogStart is when the first worklog of a day starts: 08:00.
+const firstWorklogStart = 8 * 3600
+
+// NextStart returns the start time (HH:MM:SS) of a new worklog of the given length:
+// right after the last worklog of the day, or at 08:00, so worklogs never overlap.
+func (d DayWorklogs) NextStart(seconds int) (string, error) {
+	start := max(d.End, firstWorklogStart)
+	if start+seconds > 24*3600 {
+		return "", fmt.Errorf("a %s worklog after %s would end after midnight", time.Duration(seconds)*time.Second, clock(start))
+	}
+	return clock(start), nil
+}
+
+func clock(seconds int) string {
+	return fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+}
+
+// SummarizeWorklogs groups worklogs by day (YYYY-MM-DD). A worklog without a
+// readable start time is taken as starting at 08:00.
+func SummarizeWorklogs(worklogs []tempo.Worklog) map[string]DayWorklogs {
+	days := make(map[string]DayWorklogs)
+	for _, worklog := range worklogs {
+		if worklog.StartDate == "" {
+			continue
+		}
+		start := firstWorklogStart
+		if t, err := time.Parse(time.TimeOnly, worklog.StartTime); err == nil {
+			start = t.Hour()*3600 + t.Minute()*60 + t.Second()
+		}
+		day := days[worklog.StartDate]
+		day.Spent += worklog.TimeSpentSeconds
+		day.End = max(day.End, start+worklog.TimeSpentSeconds)
+		days[worklog.StartDate] = day
+	}
+	return days
+}
+
+// GetDayWorklogs sums up the worklogs of each day between from and to.
+func (s *JiraTempoService) GetDayWorklogs(from, to time.Time) (map[string]DayWorklogs, error) {
 	worklogs, err := s.GetWorklogs(from, to)
 	if err != nil {
 		return nil, err
 	}
-
-	timeByDay := make(map[string]int)
-	for _, worklog := range worklogs {
-		if worklog.StartDate != "" {
-			timeByDay[worklog.StartDate] += worklog.TimeSpentSeconds
-		}
-	}
-
-	return timeByDay, nil
+	return SummarizeWorklogs(worklogs), nil
 }
 
 // IsWeekend checks if a date is Saturday or Sunday
@@ -133,7 +169,7 @@ func (s *JiraTempoService) AutoFillTimeGaps(now time.Time, dryRun bool) (*AutoFi
 		return nil, fmt.Errorf("failed to get holidays: %w", err)
 	}
 
-	timeSpent, err := s.GetTimeAlreadySpentByDay(dates[0], dates[len(dates)-1])
+	worklogs, err := s.GetDayWorklogs(dates[0], dates[len(dates)-1])
 	if err != nil {
 		return nil, fmt.Errorf("failed to get existing worklogs: %w", err)
 	}
@@ -153,7 +189,7 @@ func (s *JiraTempoService) AutoFillTimeGaps(now time.Time, dryRun bool) (*AutoFi
 	}
 
 	for _, day := range dates {
-		dayResult := s.autoFillDay(day, daysOff, timeSpent, tickets, dryRun)
+		dayResult := s.autoFillDay(day, daysOff, worklogs, tickets, dryRun)
 		result.Days = append(result.Days, dayResult)
 
 		switch dayResult.Status {
@@ -169,22 +205,23 @@ func (s *JiraTempoService) AutoFillTimeGaps(now time.Time, dryRun bool) (*AutoFi
 	return result, nil
 }
 
-// LogWorkTime creates a worklog entry in Tempo
-func (s *JiraTempoService) LogWorkTime(issueID int, date time.Time, timeSpentSeconds int) (*tempo.Worklog, error) {
+// LogWorkTime creates a worklog entry in Tempo, starting at startTime (HH:MM:SS).
+func (s *JiraTempoService) LogWorkTime(issueID int, date time.Time, startTime string, timeSpentSeconds int) (*tempo.Worklog, error) {
 	worklog := tempo.Worklog{
 		IssueID:          issueID,
 		TimeSpentSeconds: timeSpentSeconds,
 		BillableSeconds:  timeSpentSeconds,
 		StartDate:        date.Format("2006-01-02"),
-		StartTime:        "08:00:00",
+		StartTime:        startTime,
 		AuthorAccountID:  s.accountID,
 	}
 
 	return s.tempoClient.CreateWorklog(worklog)
 }
 
-func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, timeSpent map[string]int, tickets []jira.Ticket, dryRun bool) AutoFillDayResult {
-	alreadyLogged := timeSpent[day.Format("2006-01-02")]
+func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, worklogs map[string]DayWorklogs, tickets []jira.Ticket, dryRun bool) AutoFillDayResult {
+	dayWorklogs := worklogs[day.Format("2006-01-02")]
+	alreadyLogged := dayWorklogs.Spent
 	result := AutoFillDayResult{
 		Date:          day,
 		AlreadyLogged: alreadyLogged,
@@ -222,6 +259,13 @@ func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, timeSpen
 	result.TicketKey = selectedTicket.Key
 	result.TicketSummary = selectedTicket.Summary()
 	result.AddedSeconds = targetWorkdaySeconds - alreadyLogged
+	startTime, err := dayWorklogs.NextStart(result.AddedSeconds)
+	if err != nil {
+		result.Status = "failed"
+		result.Error = err.Error()
+		return result
+	}
+	result.StartTime = startTime
 
 	if dryRun {
 		result.Status = "filled"
@@ -236,7 +280,7 @@ func (s *JiraTempoService) autoFillDay(day time.Time, daysOff []string, timeSpen
 		return result
 	}
 
-	if _, err := s.LogWorkTime(issueID, day, result.AddedSeconds); err != nil {
+	if _, err := s.LogWorkTime(issueID, day, startTime, result.AddedSeconds); err != nil {
 		result.Status = "failed"
 		result.Error = err.Error()
 		return result

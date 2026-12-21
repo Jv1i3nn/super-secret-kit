@@ -108,7 +108,7 @@ func printAutoFillResult(result *services.AutoFillResult) {
 			if result.DryRun {
 				verb = "Would fill"
 			}
-			fmt.Printf("%s %s: +%s on %s\n", verb, dateStr, formatSecondsAsHours(day.AddedSeconds), day.TicketKey)
+			fmt.Printf("%s %s: +%s on %s at %s\n", verb, dateStr, formatSecondsAsHours(day.AddedSeconds), day.TicketKey, day.StartTime[:5])
 		case "failed":
 			fmt.Printf("Failed %s: %s\n", dateStr, day.Error)
 		default:
