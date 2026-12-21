@@ -690,7 +690,7 @@ Options communes à ``telework``, ``cp``, ``rtt`` et ``recup`` :
 - ``--start-morning``, ``--start-afternoon``, ``--end-morning``, ``--end-afternoon`` - Préciser les demi-journées aux limites d’une période
 - ``--reset-credentials`` ou ``-r`` - Relancer l’authentification
 
-Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes refusées, annulées, neutralisées, en brouillon ou temporaires sont ignorées ; toutes les autres (acceptées, en attente, annulation non acceptée, statut inconnu) sont affichées avec leur statut. Un refus ou une annulation ne masque que la demi-journée concernée. Le télétravail et les jours fériés sont ignorés, et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
+Pour lister les jours de congé déclarés (CP, RTT salarié ou employeur, récupération), une ligne par jour ouvré avec la journée ou la demi-journée. Les demandes refusées, annulées, neutralisées, en brouillon ou temporaires sont ignorées ; toutes les autres (acceptées, en attente, annulation non acceptée, statut inconnu) sont affichées avec leur statut. Un refus ou une annulation ne masque que la demi-journée concernée. Le télétravail et les jours fériés sont ignorés (fériés passés : ceux de Horoquartz ; fériés à venir : les fériés légaux calculés, donc un congé posé sur un lundi de Pentecôte travaillé n'apparaît qu'une fois ce jour passé), et tout autre motif rencontré est signalé sur la sortie d’erreur. En ``json``, la sortie standard ne contient que le document JSON :
 
 .. code-block:: bash
 

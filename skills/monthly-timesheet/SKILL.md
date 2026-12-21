@@ -78,8 +78,10 @@ It refuses a plan with a bad or repeated date, a weekend, a bad key, non-whole h
 
 ```bash
 python3 $S/log_plan.py $SCRATCH/plan.json --run > $SCRATCH/run.log; echo "exit=$?"   # exit 1 = stopped, details on stderr
-ssk logtime --ticket KEY --from FROM --to FROM+14 < /dev/null 2>&1 | grep -E '^(📝|✅)'   # expect "✅ No time to log!", per 15-day chunk
+ssk logtime --ticket KEY --from FROM --to FROM+14 < /dev/null 2>&1 | grep -E '^(📝|✅)'   # per 15-day chunk
 ```
+
+- The final check must show no `📝` line for a planned day. `📝` lines remain normal for days left out of the plan (future days, today, days left for the user to fix); `✅ No time to log!` only when every day of the chunk is full.
 
 - Each entry must report "Logged Nh" with its own hours; the run stops at the first one that does not and lists what was logged.
 - After a stop: show the user the error and the Tempo state of the day, remove the logged entries from `plan.json` (or, for a day partly logged, replace them with `["LOGGED", h]`, h taken from a fresh preview of that day), and run again only after their go.
