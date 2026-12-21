@@ -108,7 +108,11 @@ func printAutoFillResult(result *services.AutoFillResult) {
 			if result.DryRun {
 				verb = "Would fill"
 			}
-			fmt.Printf("%s %s: +%s on %s\n", verb, dateStr, formatSecondsAsHours(day.AddedSeconds), day.TicketKey)
+			overlap := ""
+			if day.Overlaps {
+				overlap = " (no free slot, overlaps other worklogs)"
+			}
+			fmt.Printf("%s %s: +%s on %s at %s%s\n", verb, dateStr, formatSecondsAsHours(day.AddedSeconds), day.TicketKey, day.StartTime[:5], overlap)
 		case "failed":
 			fmt.Printf("Failed %s: %s\n", dateStr, day.Error)
 		default:

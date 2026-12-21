@@ -22,7 +22,7 @@ ssk temporh absences --from FROM --to END < /dev/null     # leave declared in Ho
 ```
 
 Tempo state:
-- `📝 Would log 8.0h` = empty day; `Would log Xh (Yh already logged)` = partially filled; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk: never plan it. If a `⏭` day has work traces or leave in Horoquartz (e.g. a holiday worked at the company), ask the user instead.
+- `📝 Would log 8.0h at 08:00` = empty day; `Would log Xh (Yh already logged) at HH:MM` = partially filled (ssk puts each worklog in the first free slot from 08:00); a `⚠️  no free slot` line = the day's worklogs leave no single free slot for the rest of the day before midnight (smaller entries might still fit): leave the day out and ask the user to fix it in Tempo; `✓ Already logged` = full day; `⏭` = weekend or holiday, skipped by ssk: never plan it. If a `⏭` day has work traces or leave in Horoquartz (e.g. a holiday worked at the company), ask the user instead.
 - A partially filled day starts with `["LOGGED", Y]`, Y the whole hours ssk shows (`3h` → `3`). Hours shown with a decimal (`2.5h`, even `2.0h`, which can be 1h58) are not whole: leave the day out of the plan and list it in the questions, for the user to fix in Tempo by hand.
 - Only plan days that are not full. Never touch a day already at 8h.
 - `--from/--to` covers 15 days at most: split the month.

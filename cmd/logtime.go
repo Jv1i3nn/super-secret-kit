@@ -198,7 +198,7 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to get holidays: %w", err)
 	}
 
-	timeSpent, err := jiraTempoService.GetTimeAlreadySpentByDay(dates[0], dates[len(dates)-1])
+	worklogs, err := jiraTempoService.GetDayWorklogs(dates[0], dates[len(dates)-1])
 	if err != nil {
 		return fmt.Errorf("failed to get existing worklogs: %w", err)
 	}
@@ -228,8 +228,8 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 		}
 
 		// Calculate time to log
-		toLog, shouldLog := calculateTimeToLog(hours, timeSpent[dateStr])
-		alreadySpent := timeSpent[dateStr]
+		alreadySpent := worklogs[dateStr].Spent
+		toLog, shouldLog := calculateTimeToLog(hours, alreadySpent)
 
 		if !shouldLog {
 			if alreadySpent%3600 == 0 {
@@ -250,6 +250,11 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 			} else {
 				fmt.Printf(" (%.1fh already logged)", float64(alreadySpent)/3600.0)
 			}
+		}
+		start, overlaps := worklogs[dateStr].NextStart(toLog)
+		fmt.Printf(" at %s", start[:5])
+		if overlaps {
+			fmt.Print(" ⚠️  no free slot, overlaps other worklogs")
 		}
 		fmt.Println()
 	}
@@ -306,19 +311,24 @@ func runLogtime(cmd *cobra.Command, args []string) error {
 		}
 
 		// Calculate time to log
-		toLog, shouldLog := calculateTimeToLog(hours, timeSpent[dateStr])
+		toLog, shouldLog := calculateTimeToLog(hours, worklogs[dateStr].Spent)
 		if !shouldLog {
 			continue
 		}
 
-		// Log the time
-		_, err := jiraTempoService.LogWorkTime(ticketID, date, toLog)
+		// Log the time in the day's first free slot from 08:00, so worklogs do not overlap
+		start, overlaps := worklogs[dateStr].NextStart(toLog)
+		_, err := jiraTempoService.LogWorkTime(ticketID, date, start, toLog)
 		if err != nil {
 			fmt.Printf("❌ %s - Failed: %v\n", displayDate, err)
 			failureCount++
 		} else {
 			hoursLogged := float64(toLog) / 3600.0
-			fmt.Printf("✅ %s - Logged %.1fh\n", displayDate, hoursLogged)
+			fmt.Printf("✅ %s - Logged %.1fh at %s", displayDate, hoursLogged, start[:5])
+			if overlaps {
+				fmt.Print(" ⚠️  no free slot, overlaps other worklogs")
+			}
+			fmt.Println()
 			successCount++
 		}
 	}

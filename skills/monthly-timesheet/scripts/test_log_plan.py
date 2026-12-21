@@ -14,7 +14,7 @@ def ssk_logtime(spent, hours):
     it adds N hours capped at 8h (calculateTimeToLog), in whole seconds, and prints
     float64(seconds)/3600 with %.1f. A full day prints nothing."""
     to_log = min(hours * 3600, 8 * 3600 - spent)
-    return (to_log, f'✅ 01/12/2026 - Logged {to_log / 3600:.1f}h\n') if to_log > 0 else (0, '')
+    return (to_log, f'✅ 01/12/2026 - Logged {to_log / 3600:.1f}h at 08:00\n') if to_log > 0 else (0, '')
 
 
 def shown(spent):
@@ -23,7 +23,8 @@ def shown(spent):
 
 
 # Fake ssk built on ssk_logtime. Tempo worklogs are kept per day in $TEMPO
-# (JSON, seconds). FAIL_TICKET makes the POST of that ticket fail; TITLE is
+# (JSON, seconds). FAIL_TICKET makes the POST of that ticket fail; OVERLAP_TICKET
+# logs it with ssk's no-free-slot warning; TITLE is
 # printed as the ticket summary, like ssk does.
 FAKE_SSK = '''#!/usr/bin/env python3
 import json, os, sys
@@ -40,6 +41,8 @@ to_log, out = ssk_logtime(sum(s for _, s in tempo.get(day, [])), hours)
 if to_log and ticket == os.environ.get('FAIL_TICKET'):
     print('❌ 01/12/2026 - Failed: 400 Bad Request')
     sys.exit(0)  # ssk still exits 0
+if to_log and ticket == os.environ.get('OVERLAP_TICKET'):
+    out = out.rstrip('\\n') + ' ⚠️  no free slot, overlaps other worklogs\\n'
 if to_log:
     tempo.setdefault(day, []).append([ticket, to_log])
     json.dump(tempo, open(os.environ['TEMPO'], 'w'))
@@ -184,6 +187,21 @@ class RunTest(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # KEY-1 is never logged after the leave failed
         self.assertEqual(after, {})
         self.assertIn('STOP 2026-12-02 OFF 4h', out.stderr)
+
+    def test_stops_when_an_entry_overlaps_other_worklogs(self):
+        out, calls, after = self.run_plan({'2026-12-01': [['KEY-1', 3], ['KEY-2', 5]], '2026-12-02': [['KEY-3', 8]]},
+                                          OVERLAP_TICKET='KEY-1')
+        self.assertEqual(out.returncode, 1)
+        self.assertEqual(len(calls), 1)  # logged, but over other worklogs: stop before KEY-2
+        self.assertEqual(after, {'2026-12-01': secs([['KEY-1', 3]])})
+        self.assertIn('KEY-1 3h (overlaps other worklogs: move it in Tempo)', out.stderr)
+
+    def test_overlap_stop_lists_the_hours_ssk_logged(self):
+        # Tempo gained 1h since the preview: ssk caps KEY-1 to 5h, logged over other worklogs.
+        out, _, _ = self.run_plan({'2026-12-01': [['LOGGED', 2], ['KEY-1', 6]]},
+                                  tempo={'2026-12-01': [['OLD-1', 3]]}, OVERLAP_TICKET='KEY-1')
+        self.assertEqual(out.returncode, 1)
+        self.assertIn('KEY-1 5h (overlaps other worklogs: move it in Tempo)', out.stderr)
 
     def test_stops_on_a_day_already_full(self):
         out, calls, after = self.run_plan({'2026-12-01': [['KEY-1', 8]], '2026-12-02': [['KEY-2', 8]]},

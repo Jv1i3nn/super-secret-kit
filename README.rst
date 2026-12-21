@@ -317,6 +317,7 @@ Enregistrer les entrées de temps dans Jira/Tempo avec filtrage intelligent.
 - Ignore automatiquement les week-ends
 - Ignore automatiquement les jours fériés français
 - Vérifie les entrées de temps existantes
+- Enchaîne les entrées d'une journée sans chevauchement : chaque entrée prend le premier créneau libre à partir de 08:00 (entre ou après celles déjà saisies). S'il n'y en a aucun avant minuit, elle commence à 08:00 et l'aperçu l'indique par ⚠️
 - Sélection interactive des tickets
 
 .. code-block:: bash
@@ -364,6 +365,7 @@ Compléter automatiquement les jours récents qui n'atteignent pas 8h dans Tempo
 - Choisit automatiquement le ticket Jira assigné le plus récemment modifié
 - N'utilise un ticket que s'il existait déjà ce jour-là et n'était pas encore terminé
 - Fonctionne sans interaction une fois l’URL Jira et les identifiants configurés
+- Place l'entrée ajoutée dans le premier créneau libre de la journée à partir de 08:00 (08:00 avec un avertissement si aucun ne tient avant minuit)
 
 .. code-block:: bash
 
